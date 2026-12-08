@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escalvy</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="logo">5×2</div>
+    <div>
+      <h1>Escalvy</h1>
+      <p>A IA monta a escala. Você mexe, e o sistema avisa na hora o que está fora da regra.</p>
+    </div>
+  </div>
+  <div class="actions">
+    <button class="btn" id="btnTeam">Equipe</button>
+    <button class="btn" id="btnHours">Horas e custo</button>
+    <button class="btn" id="btnRules">Regras</button>
+    <button class="btn" id="btnFix">Corrigir problemas</button>
+    <button class="btn primary" id="btnGen">✦ Montar escala com IA</button>
+  </div>
+</header>
+
+<section class="bar">
+  <div class="period">
+    <button class="icon-btn" id="prev" aria-label="Período anterior">‹</button>
+    <div class="period-label" id="periodLabel"></div>
+    <button class="icon-btn" id="next" aria-label="Próximo período">›</button>
+  </div>
+  <form class="ask" id="askForm" autocomplete="off">
+    <span class="ask-ico">✦</span>
+    <input id="askInput" type="text" placeholder="Peça algo à IA: &quot;Ana folga sábado&quot;, &quot;Diego só de tarde&quot;, &quot;Carla não trabalha domingo&quot;">
+    <button class="btn small" type="submit">Enviar</button>
+  </form>
+</section>
+
+<div id="banner" class="banner"></div>
+
+<main class="layout">
+  <div class="gridWrap" id="gridWrap"></div>
+  <aside class="alerts" id="alerts"></aside>
+</main>
+
+<p class="hint">Dica: clique numa célula para escolher o turno, ou passe o mouse e aperte <kbd>F</kbd> (folga), <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> (turnos), <kbd>Del</kbd> (limpar).</p>
+
+<div id="menu" class="menu" hidden></div>
+
+<dialog id="dlgTeam" class="dlg"></dialog>
+<dialog id="dlgRules" class="dlg"></dialog>
+<dialog id="dlgHours" class="dlg"></dialog>
+
+<div id="busy" class="busy" hidden>
+  <div class="busy-card">
+    <div class="spinner"></div>
+    <b id="busyTitle">A IA está trabalhando…</b>
+    <span id="busyStep"></span>
+    <div class="progress"><i id="busyBar"></i></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
