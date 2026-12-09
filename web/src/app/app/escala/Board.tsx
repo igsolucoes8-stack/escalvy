@@ -24,6 +24,33 @@ const fmtT = (t: string) => {
 };
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((x) => x.charAt(0).toUpperCase()).join('');
 const firstName = (n: string) => n.trim().split(/\s+/)[0];
+
+// Nome curto que distingue pessoas com o mesmo primeiro nome: "Ana", ou "Ana S." / "Ana Souza" quando há repetição.
+function shortLabels(list: { id: string; name: string }[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const parts = (n: string) => n.trim().split(/\s+/);
+  const candidates = (n: string) => {
+    const p = parts(n);
+    const c = [p[0]];
+    if (p.length > 1) c.push(`${p[0]} ${p[1].charAt(0).toUpperCase()}.`, `${p[0]} ${p[1]}`, p.join(' '));
+    return c;
+  };
+  const byFirst = new Map<string, { id: string; name: string }[]>();
+  for (const e of list) {
+    const k = norm(firstName(e.name));
+    byFirst.set(k, [...(byFirst.get(k) ?? []), e]);
+  }
+  for (const group of byFirst.values()) {
+    for (const e of group) {
+      const mine = candidates(e.name);
+      const others = group.filter((o) => o.id !== e.id).map((o) => candidates(o.name));
+      // primeira variante que nenhum colega do grupo também use
+      out[e.id] = mine.find((c) => !others.some((oc) => oc.includes(c))) ?? e.name.trim();
+    }
+  }
+  return out;
+}
 const hue = (s: string) => {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
@@ -353,6 +380,7 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
   /* ---------- apresentação ---------- */
   const { ctx, rows, ev, byCell, byEmp, cov } = view;
   const P = E.PAD;
+  const labels = useMemo(() => shortLabels(employees), [employees]);
   const nameOf = (id: string | null) => employees.find((e) => e.id === id)?.name ?? 'Equipe';
   const regimeText =
     E.regimesDoPeriodo(ctx)
@@ -570,7 +598,7 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
                               {initials(e.name)}
                             </span>
                             <div className="who-t">
-                              <b>{firstName(e.name)}</b>
+                              <b title={e.name}>{labels[e.id] ?? firstName(e.name)}</b>
                               <small>{e.role}</small>
                             </div>
                             {b && (b.erro ? <span className="badge" title="Pontos fora da regra">{b.erro}</span> : <span className="badge w" title="Pontos de atenção">{b.aviso}</span>)}
@@ -746,7 +774,7 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
           <div className="cell-scrim" onClick={() => setMenu(null)} />
           <div className="cell-menu glass" style={{ left: menu.x, top: menu.y }} role="menu">
             <div className="who-line">
-              {firstName(nameOf(menu.emp))} · {E.DOW_SHORT[E.dowOf(menu.date)]} {E.fmtDM(menu.date)}
+              {(menu.emp && labels[menu.emp]) || firstName(nameOf(menu.emp))} ·{E.DOW_SHORT[E.dowOf(menu.date)]} {E.fmtDM(menu.date)}
             </div>
             {shifts.map((s, i) => {
               const sh = ctx.shiftMap[s.id];

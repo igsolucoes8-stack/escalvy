@@ -12,7 +12,10 @@ const hue = (s: string) => {
   return h;
 };
 
-export default async function EquipePage() {
+export default async function EquipePage({ searchParams }: { searchParams: Promise<{ importados?: string; ignorados?: string; semsalario?: string }> }) {
+  const sp = await searchParams;
+  const imported = Number(sp.importados);
+  const ignored = Number(sp.ignorados);
   const ctx = await getContext();
   if (ctx.role === 'employee') redirect('/app');
   const supabase = await createClient();
@@ -33,20 +36,38 @@ export default async function EquipePage() {
           <p className="sub">{active === 0 ? 'Ninguém ainda' : `${active} pessoa${active > 1 ? 's' : ''} na escala`}</p>
         </div>
         {ctx.canEditTeam && (
-          <Link className="btn primary" href="/app/equipe/novo">
-            + Adicionar
-          </Link>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link className="btn tint" href="/app/equipe/importar">
+              Importar planilha
+            </Link>
+            <Link className="btn primary" href="/app/equipe/novo">
+              + Adicionar
+            </Link>
+          </div>
         )}
       </div>
+
+      {Number.isInteger(imported) && imported > 0 && (
+        <div className="msg ok" role="status" style={{ marginBottom: 16 }}>
+          {imported} {imported === 1 ? 'pessoa importada' : 'pessoas importadas'}
+          {ignored > 0 ? ` · ${ignored} ignorada${ignored > 1 ? 's' : ''} (já cadastrada ou inválida)` : ''}.
+          {sp.semsalario ? ' Os salários não foram salvos; informe-os na ficha de cada pessoa.' : ''}
+        </div>
+      )}
 
       {emps.length === 0 ? (
         <div className="card empty">
           <p style={{ fontSize: 17, fontWeight: 600, color: 'var(--ink)', marginBottom: 6 }}>Comece pela sua equipe</p>
-          <p style={{ marginBottom: 18 }}>Dá para colar vários nomes de uma vez.</p>
+          <p style={{ marginBottom: 18 }}>Envie sua planilha do Excel ou cole os nomes de uma vez.</p>
           {ctx.canEditTeam && (
-            <Link className="btn primary" href="/app/equipe/novo">
-              Adicionar pessoas
-            </Link>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <Link className="btn primary" href="/app/equipe/importar">
+                Importar planilha
+              </Link>
+              <Link className="btn tint" href="/app/equipe/novo">
+                Adicionar pessoas
+              </Link>
+            </div>
           )}
         </div>
       ) : (

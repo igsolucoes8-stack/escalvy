@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test:ai": "tsx scripts/test-ai.ts",
     "test:email": "tsx scripts/test-email.ts",
+    "test:import": "tsx scripts/test-import.ts",
     "test:engine": "node src/engine/test.js && node src/engine/test-nl.js"
   },
   "dependencies": {
@@ -17,7 +18,8 @@
     "@supabase/supabase-js": "^2.120.0",
     "next": "16.5.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "read-excel-file": "^9.3.25"
   },
   "devDependencies": {
     "@types/node": "^20",
