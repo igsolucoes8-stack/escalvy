@@ -4,7 +4,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Engine from '@/engine/engine';
-import { applyRequest, reopenSchedule, saveSchedule, submitSchedule, type AssignmentRow } from './actions';
+import { buildAssistantContext } from '@/lib/assistant-context';
+import { askAssistant, reopenSchedule, saveSchedule, submitSchedule, type AssignmentRow } from './actions';
 
 const E = Engine;
 const PAL = [
@@ -124,7 +125,8 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
   const [askOpen, setAskOpen] = useState(false);
   const [askText, setAskText] = useState('');
   // Preferências mudadas por pedido em texto: valem na hora, sem recarregar a página.
-  const [empOverrides, setEmpOverrides] = useState<Record<string, { folgaFixa: number[]; turno: string }>>({});
+  const [empOverrides, setEmpOverrides] = useState<Record<string, { folgaFixa?: number[]; turno?: string; indisponivel?: string[] }>>({});
+  const [askReply, setAskReply] = useState<{ q: string; answer: string; lines: string[]; warns: string[] } | null>(null);
   const employees = useMemo(() => employeesProp.map((e) => (empOverrides[e.id] ? { ...e, ...empOverrides[e.id] } : e)), [employeesProp, empOverrides]);
   const hovered = useRef<{ emp: string; date: string } | null>(null);
   const version = useRef(0);
@@ -299,33 +301,51 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
   async function doAsk() {
     const text = askText.trim();
     if (!text) return;
-    setBusy({ title: 'Entendendo o seu pedido…', p: 0.3 });
-    const res = await applyRequest(text);
+    setBusy({ title: 'Pensando…', p: 0.3 });
+    const contexto = buildAssistantContext(view.ctx, view.rows, view.ev, employees, shifts);
+    const res = await askAssistant(text, { start, weeks, editable, contexto });
     setBusy(null);
     if (!res.ok) return showToast(res.error, 7000);
+    setAskText('');
 
+    const lines = [...res.said];
+    const warns = [...res.notes];
+    if (res.unknown.length) warns.push(`Não entendi: “${res.unknown.join('”, “')}”.`);
+    const reply = () => setAskReply({ q: text, answer: res.answer, lines, warns });
+    if (!res.updates.length && !res.absences.length && !res.edits.length) return reply();
+
+    // preferências e ausências valem já; depois a escala é reajustada pelo motor de regras
     const next = { ...empOverrides };
     res.updates.forEach((u) => {
-      next[u.id] = { folgaFixa: u.folgaFixa, turno: u.turno };
+      next[u.id] = { ...next[u.id], folgaFixa: u.folgaFixa, turno: u.turno };
+    });
+    res.absences.forEach((a) => {
+      next[a.id] = { ...next[a.id], indisponivel: a.dates };
     });
     setEmpOverrides(next);
-    setAskOpen(false);
-    setAskText('');
-    const said = res.said.join('; ') + '.' + (res.unknown.length ? ` Não entendi: “${res.unknown.join('”, “')}”.` : '');
-    if (view.empties === view.total) return showToast(`Anotado: ${said} A IA vai respeitar isso ao montar a escala.`, 7000);
+    if (view.empties === view.total) {
+      warns.push('A escala ainda está vazia: a IA vai respeitar isso quando você montar.');
+      return reply();
+    }
 
-    // há escala: reajusta com as novas preferências
     const emps2 = employeesProp.map((e) => (next[e.id] ? { ...e, ...next[e.id] } : e));
     const ctx2 = E.makeCtx({ rules, shifts, employees: emps2, start, weeks });
     const rows2 = E.buildRows(ctx2, grid);
+    const edits = res.edits.map((j) => ({ empId: j.id, date: j.date, code: j.code }));
     // E.applyPreferences garante que o ajuste nunca deixa a escala com mais erros de regra do que antes
-    const out = await runBusy('A IA está ajustando a escala…', (prog) => E.applyPreferences(ctx2, rows2, { onProgress: prog }));
+    const out = await runBusy('A IA está ajustando a escala…', (prog) => E.applyPreferences(ctx2, rows2, { edits, onProgress: prog }));
     applyRows(out.rows, employeesProp.map((e) => e.id));
+
+    const lab = shortLabels(employees);
+    const nm = (id: string) => lab[id] || firstName(employees.find((e) => e.id === id)?.name ?? '');
+    out.rejected.forEach((r: any) => warns.push(`Não apliquei: ${nm(r.edit.empId)} em ${E.fmtDM(r.edit.date)} — ${r.why}.`));
     const touched = new Set<string>(res.updates.map((u) => u.id));
     const unmet = out.ev.violations.filter((v: any) => v.type === 'preferencia' && touched.has(v.empId)).length;
-    if (out.errors > 0) return showToast(`Entendi: ${said} Atenção: ainda há ${out.errors} erro(s) de regra na escala; use “Corrigir”.`, 9000);
-    if (!out.changed) return showToast(`Entendi: ${said} Preferência anotada, mas a escala atual foi mantida: mudar quebraria uma regra ou não melhora nada.`, 9000);
-    showToast(`Entendi: ${said} Escala ajustada, sem quebrar nenhuma regra.` + (unmet ? ` ${unmet} dia(s) do pedido não deu para atender sem quebrar a regra ou a cobertura.` : ''), 9000);
+    if (out.errors > 0) warns.push(`Ainda há ${out.errors} erro(s) de regra na escala; use “Corrigir”.`);
+    else if (!out.changed) lines.push('Nada precisou mudar na escala (ou mudar quebraria uma regra).');
+    else lines.push('Escala ajustada, sem quebrar nenhuma regra.');
+    if (unmet) warns.push(`${unmet} dia(s) da folga pedida não deu para atender sem quebrar a regra ou a cobertura.`);
+    reply();
   }
 
   /* ---------- teclado e menu ---------- */
@@ -552,7 +572,7 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
                 Tudo
               </button>
             </div>
-            {editable && canEditTeam && (
+            {canEditTeam && (
               <button className="btn tint sm" onClick={() => setAskOpen(true)}>
                 ✦ Pedir à IA
               </button>
@@ -744,18 +764,38 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
         </div>
       )}
 
-      {/* pedido em texto para a IA */}
+      {/* assistente: perguntas e pedidos em texto */}
       {askOpen && (
         <div className="sheet-wrap" onClick={() => setAskOpen(false)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Pedir à IA">
             <div className="grab" />
-            <h3>O que você precisa?</h3>
+            <h3>Pergunte ou peça uma mudança</h3>
             <p className="hint" style={{ marginBottom: 12 }}>
-              Escreva do seu jeito. A IA entende, grava a preferência e ajusta a escala.
+              A IA responde sobre a escala e faz os ajustes pedidos. Ela só aplica o que respeita as regras.
             </p>
-            <textarea className="input" autoFocus rows={3} maxLength={500} value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ex.: A Ana folga todo sábado e o Diego só trabalha de tarde" aria-label="Pedido" />
+            {askReply && (
+              <div className="ask-reply" aria-live="polite">
+                <div className="q">{askReply.q}</div>
+                {askReply.answer && <p className="a">{askReply.answer}</p>}
+                {askReply.lines.length > 0 && (
+                  <ul className="ok">
+                    {askReply.lines.map((l, i) => (
+                      <li key={i}>{l}</li>
+                    ))}
+                  </ul>
+                )}
+                {askReply.warns.length > 0 && (
+                  <ul className="warn">
+                    {askReply.warns.map((l, i) => (
+                      <li key={i}>{l}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <textarea className="input" autoFocus rows={3} maxLength={600} value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ex.: Bruno de férias de 10 a 14 · A Ana folga todo sábado · Quem trabalha no domingo?" aria-label="Pedido ou pergunta" />
             <div className="examples">
-              {['Ana folga sábado', 'Diego só de tarde', 'Carla não trabalha domingo', 'Bruno folga fim de semana'].map((ex) => (
+              {['Ana folga sábado', 'Bruno de férias de 10 a 14', 'Quem trabalha no domingo?', 'Troca Ana e Diego na sexta', 'Tem alguém fora da regra?'].map((ex) => (
                 <button key={ex} type="button" onClick={() => setAskText(ex)}>
                   {ex}
                 </button>
@@ -763,7 +803,7 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
             </div>
             <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
               <button className="btn" onClick={() => setAskOpen(false)} style={{ flex: 1 }}>
-                Cancelar
+                Fechar
               </button>
               <button className="btn primary" disabled={!askText.trim()} onClick={() => void doAsk()} style={{ flex: 2 }}>
                 Enviar

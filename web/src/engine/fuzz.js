@@ -77,7 +77,7 @@ if (require.main !== module) return; // importado por outro script: não roda a 
 if (process.argv[2] === 'ia') {
   (async () => {
     const N = +process.argv[3] || 30, S0 = +process.argv[4] || 1;
-    let tot = 0, bad = [], pedidos = 0, semMudar = 0;
+    let tot = 0, bad = [], pedidos = 0, semMudar = 0, nEdits = 0, aplicados = 0;
     for (let k = 0; k < N; k++) {
       const seed = S0 + k, c = makeCase(seed), ctx = E.makeCtx(c.cfg);
       if (!ctx.shifts.some(s => s.netH <= 8.4 + 1e-9 && s.brk >= s.needBrk)) continue;
@@ -95,20 +95,34 @@ if (process.argv[2] === 'ia') {
           else if (q < 0.55) e.folgaFixa = [6, 0];
           else if (q < 0.7) e.folgaFixa = [0, 1, 2, 3, 4, 5, 6].filter(() => r() < 0.8); // absurdo: quase todos os dias
           else if (q < 0.85) e.turno = c.cfg.shifts[Math.floor(r() * c.cfg.shifts.length)].id;
-          else { e.folgaFixa = []; e.turno = ''; }
+          else if (q < 0.93) { // ausência em datas soltas ou em intervalo (férias)
+            const d0 = Math.floor(r() * c.cfg.weeks * 7), len = r() < 0.5 ? 1 : 1 + Math.floor(r() * 10);
+            e.indisponivel = (e.indisponivel || []).concat(Array.from({ length: len }, (_, j) => E.addDays(c.cfg.start, d0 + j)));
+          }
+          else { e.folgaFixa = []; e.turno = ''; e.indisponivel = []; }
+        }
+        // ajustes pontuais aleatórios (turno ou folga numa data), inclusive absurdos
+        const edits = [];
+        if (r() < 0.6) for (let i = 0, m = 1 + Math.floor(r() * 3); i < m; i++) {
+          edits.push({ empId: emps[Math.floor(r() * emps.length)].id, date: E.addDays(c.cfg.start, Math.floor(r() * c.cfg.weeks * 7)), code: r() < 0.4 ? 'F' : c.cfg.shifts[Math.floor(r() * c.cfg.shifts.length)].id });
         }
         const ctx2 = E.makeCtx(Object.assign({}, c.cfg, { employees: emps }));
         const before = E.evaluate(ctx2, rows, true);
-        const out = await E.applyPreferences(ctx2, rows);
+        const out = await E.applyPreferences(ctx2, rows, { edits });
         const full = E.evaluate(ctx2, out.rows);
-        tot++;
+        tot++; nEdits += edits.length; aplicados += out.applied.length;
         if (!out.changed) semMudar++;
+        // ausência é sagrada: ninguém trabalha em dia bloqueado
+        const ausTrab = full.violations.filter(v => v.type === 'indisponivel');
+        // ajuste aceito tem de estar na escala
+        const sumiu = out.applied.filter(ed => (out.rows[ed.empId][ed.idx] || null) !== ed.code);
+        if (ausTrab.length || sumiu.length) { bad.push({ seed, round, errs: ausTrab.length ? ['indisponivel'] : ['ajuste_sumiu'], before: before.errors }); break; }
         if (full.errors > 0) { bad.push({ seed, round, errs: full.violations.filter(v => v.sev === 'erro').map(v => v.type), before: before.errors }); break; }
         rows = out.rows;
       }
       process.stdout.write(bad.length && bad[bad.length - 1].seed === seed ? 'E' : '.');
     }
-    console.log('\nIA: ' + tot + ' rodadas, ' + pedidos + ' pedidos, ' + bad.length + ' com erro, ' + semMudar + ' mantiveram a escala anterior');
+    console.log('\nIA: ' + tot + ' rodadas, ' + pedidos + ' pedidos, ' + nEdits + ' ajustes pontuais (' + aplicados + ' aceitos), ' + bad.length + ' com erro, ' + semMudar + ' mantiveram a escala anterior');
     bad.forEach(b => console.log('  seed ' + b.seed + ' rodada ' + b.round + ' ' + JSON.stringify(b.errs.reduce((a, t) => (a[t] = (a[t] || 0) + 1, a), {})) + ' (antes: ' + b.before + ')'));
     process.exit(bad.length ? 1 : 0);
   })();

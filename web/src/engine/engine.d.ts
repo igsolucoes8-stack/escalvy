@@ -46,7 +46,18 @@ declare const Engine: {
   isMenor(emp: any, date: string): boolean;
   optimize(ctx: any, rows: any, opts?: any): Promise<{ rows: any; cost: number }>;
   generate(ctx: any, rows: any, opts?: any): Promise<{ rows: any; ev: Evaluation; score: number }>;
-  applyPreferences(ctx: any, rows: any, opts?: any): Promise<{ rows: any; ev: Evaluation; changed: boolean; errors: number }>;
+  applyPreferences(
+    ctx: any,
+    rows: any,
+    opts?: any,
+  ): Promise<{
+    rows: any;
+    ev: Evaluation;
+    changed: boolean;
+    errors: number;
+    applied: { empId: string; date: string; idx: number; code: string }[];
+    rejected: { edit: { empId: string; date: string; code: string }; why: string }[];
+  }>;
   demoState(startISO: string): any;
 };
 export default Engine;

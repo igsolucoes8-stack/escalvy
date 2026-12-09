@@ -22,7 +22,7 @@ export interface BoardData {
 export async function loadBoard(ctx: Ctx, start: string): Promise<BoardData> {
   const supabase = await createClient();
 
-  const [shiftsR, empsR, ruleR, unitsR, compR] = await Promise.all([
+  const [shiftsR, empsR, ruleR, unitsR, compR, absR] = await Promise.all([
     supabase.from('shift_templates').select('*').eq('organization_id', ctx.orgId).order('sort_order').order('name'),
     supabase.from('employees').select('*').eq('organization_id', ctx.orgId).eq('active', true).order('name'),
     supabase.from('rule_sets').select('id, params').eq('organization_id', ctx.orgId).eq('is_active', true).order('version', { ascending: false }).limit(1),
@@ -30,14 +30,23 @@ export async function loadBoard(ctx: Ctx, start: string): Promise<BoardData> {
     ctx.canSeeSalary
       ? supabase.from('employee_compensation').select('employee_id, monthly_salary, bank_balance_h').eq('organization_id', ctx.orgId)
       : Promise.resolve({ data: [] as any[] }),
+    // ausências por data (férias, atestado...) que caem no período; o RLS só entrega a quem pode vê-las
+    supabase
+      .from('employee_absences')
+      .select('employee_id, day')
+      .eq('organization_id', ctx.orgId)
+      .gte('day', Engine.addDays(start, -7))
+      .lte('day', Engine.addDays(start, 8 * 7)),
   ]);
+  const absBy = new Map<string, string[]>();
+  for (const a of (absR.data ?? []) as any[]) absBy.set(a.employee_id, [...(absBy.get(a.employee_id) ?? []), a.day]);
 
   const unitId: string | null = ctx.unitId ?? unitsR.data?.[0]?.id ?? null;
   const compById = new Map((compR.data ?? []).map((c: any) => [c.employee_id, c]));
 
   const employees = (empsR.data ?? [])
     .filter((e: any) => !unitId || !e.unit_id || e.unit_id === unitId)
-    .map((e: any) => toEngineEmployee(e, compById.get(e.id)));
+    .map((e: any) => ({ ...toEngineEmployee(e, compById.get(e.id)), indisponivel: absBy.get(e.id) ?? [] }));
 
   // Alocações do período e dos 7 dias anteriores (o "passado" que o motor usa na virada de período).
   // A busca da escala e a das alocações andam juntas (supõe 4 semanas; refaz só se a escala tiver outro tamanho).

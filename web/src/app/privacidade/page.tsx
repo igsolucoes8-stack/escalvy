@@ -26,7 +26,7 @@ export default function PrivacidadePage() {
         <li><b>Supabase</b> (banco de dados e login), com servidores no Brasil (São Paulo).</li>
         <li><b>Vercel</b> (hospedagem do site), processando em São Paulo.</li>
         <li><b>Resend</b> (envio de e-mails).</li>
-        <li><b>Anthropic (Claude)</b>, quando você usa “Pedir à IA”: enviamos o texto do pedido, os nomes dos funcionários e os nomes dos turnos. Salários, datas de nascimento e outros dados sensíveis não são enviados.</li>
+        <li><b>Anthropic (Claude)</b>, quando você usa “Pedir à IA”: enviamos o texto do pedido, os nomes dos funcionários, os nomes dos turnos, a escala aberta (quem trabalha em cada dia e as horas por semana), os alertas de regra e as ausências por data já registradas (com o motivo, se você informou). Salários, datas de nascimento, contatos e outros dados cadastrais não são enviados.</li>
       </ul>
 
       <h2>5. Segurança</h2>

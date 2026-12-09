@@ -64,7 +64,8 @@
     horas_extras: 'Horas extras',
     banco: 'Banco de horas',
     cobertura: 'Cobertura',
-    sem_turno: 'Sem turno permitido'
+    sem_turno: 'Sem turno permitido',
+    indisponivel: 'Ausência informada'
   };
 
   // Base normativa mostrada em cada alerta. "(hipótese a confirmar)" some quando a vigência é confirmada.
@@ -83,14 +84,15 @@
     horas_extras: 'CLT art. 59 (adicional mínimo de 50%). Pagar extras não dispensa os repousos',
     banco: 'CLT art. 59 §§ 2º, 5º e 6º (prazos do banco de horas)',
     cobertura: 'Demanda mínima definida pela empresa',
-    sem_turno: 'CLT arts. 404, 411-413 e 432; CF art. 7º, XXXIII (conferir texto oficial)'
+    sem_turno: 'CLT arts. 404, 411-413 e 432; CF art. 7º, XXXIII (conferir texto oficial)',
+    indisponivel: 'Ausência informada pelo gestor (férias, atestado ou pedido)'
   };
 
   // Peso de cada tipo na função de custo do gerador
   const WEIGHT = {
     folgas: 1000, horas_semana: 700, horas_dia: 700, seguidos: 1000, descanso: 900,
     domingo: 600, intervalo: 700, feriado: 30, preferencia: 200, cobertura: 150,
-    horas_extras: 25, banco: 500, protecao: 1000, feriado_cct: 800
+    horas_extras: 25, banco: 500, protecao: 1000, feriado_cct: 800, indisponivel: 3000
   };
 
   /* ---------- datas ---------- */
@@ -169,8 +171,16 @@
       return rules.vigenciaConfirmada ? s.replace(' (confira a convenção coletiva)', '') : s;
     };
     const feriadoExigeCCT = rules.atividade === 'comercio' && !rules.cctFeriados;
+    // dias bloqueados por ausência informada: { idEmpregado: { índiceDoDia: 'F' } }
+    const lock = {};
+    cfg.employees.forEach(e => {
+      (e.indisponivel || []).forEach(d => {
+        const i = dates.indexOf(d);
+        if (i >= PAD) (lock[e.id] = lock[e.id] || {})[i] = 'F';
+      });
+    });
     return { rules, shifts, shiftMap, employees: cfg.employees, start: cfg.start, weeks, N, PAD,
-      dates, dows, weekRegime, holidays, dailyCap, capDia, feriadoExigeCCT, srcOf };
+      dates, dows, weekRegime, holidays, dailyCap, capDia, feriadoExigeCCT, srcOf, lock };
   }
 
   function buildRows(ctx, grid) {
@@ -461,6 +471,17 @@
         '. Cadastre um turno adequado em Regras; até lá a pessoa fica de folga.');
     }
 
+    // ausência informada (férias, atestado, "não pode trabalhar dia X"): dia bloqueado
+    const lk = ctx.lock && ctx.lock[emp.id];
+    if (lk) {
+      for (let i = PAD; i < PAD + ctx.N; i++) {
+        if (lk[i] === 'F' && W(i)) {
+          mk('indisponivel', 'aviso', [dates[i]], 1,
+            () => emp.name + ' não pode trabalhar em ' + fmtDM(dates[i]) + ' (ausência informada).');
+        }
+      }
+    }
+
     // folga fixa (preferência combinada com o funcionário)
     const fx = emp.folgaFixa || [];
     if (fx.length) {
@@ -673,6 +694,18 @@
     // demais nulos viram folga para a otimização trabalhar com valores definidos
     mutable.forEach(e => { for (let i = PAD; i < PAD + ctx.N; i++) if (!rows[e.id][i]) rows[e.id][i] = 'F'; });
 
+    // dias travados: ausências informadas (sempre folga) + ajustes pontuais pedidos agora (opts.locks).
+    // O gerador nunca mexe nessas células.
+    const lockOf = {};
+    ctx.employees.forEach(e => {
+      const a = ctx.lock && ctx.lock[e.id], b = opts.locks && opts.locks[e.id];
+      if (a || b) lockOf[e.id] = Object.assign({}, a, b);
+    });
+    Object.keys(lockOf).forEach(id => {
+      if (!rows[id]) return;
+      Object.keys(lockOf[id]).forEach(i => { rows[id][+i] = lockOf[id][i]; });
+    });
+
     const orig = cloneRows(rows);
     const penalty = opts.penalty || 0;
     const empCost = function (e, row) {
@@ -698,10 +731,14 @@
     ctx.employees.forEach(e => { sidsOf[e.id] = allowedShifts(ctx, e).map(s => s.id); });
     const isW = (row, i) => { const c = row[i]; return !!(c && c !== 'F' && ctx.shiftMap[c]); };
 
-    function move(row, sids) {
+    function move(row, sids, lk) {
       const w = rint(weeks), a = PAD + w * 7, r = rnd();
       const undo = [];
-      const set = (i, v) => { undo.push([i, row[i]]); row[i] = v; };
+      let bad = false;
+      const set = (i, v) => {
+        if (lk && lk[i] !== undefined && lk[i] !== v) bad = true; // célula travada: a jogada é descartada
+        undo.push([i, row[i]]); row[i] = v;
+      };
       const work = [], off = [];
       for (let i = a; i < a + 7; i++) (isW(row, i) ? work : off).push(i);
       if (r < 0.40) { // troca dia de trabalho com dia de folga na semana
@@ -725,6 +762,7 @@
         for (let d = 0; d < 7; d++) vals.push(row[a + d]);
         for (let d = 0; d < 7; d++) set(a + d, vals[(d + dir + 7) % 7]);
       }
+      if (bad) { for (let k = undo.length - 1; k >= 0; k--) row[undo[k][0]] = undo[k][1]; return null; }
       return undo;
     }
 
@@ -738,7 +776,7 @@
       const t = T0 * Math.pow(T1 / T0, it / iters);
       const e = mutable[rint(mutable.length)];
       const row = rows[e.id];
-      const undo = move(row, sidsOf[e.id]);
+      const undo = move(row, sidsOf[e.id], lockOf[e.id]);
       if (!undo) continue;
       const nE = empCost(e, row);
       const nC = coverageCost(ctx, rows);
@@ -777,30 +815,82 @@
   // Reajusta uma escala pronta depois que as preferências de alguém mudaram (pedido à IA).
   // Garantia: o resultado NUNCA tem mais erros de regra do que a escala de partida; se a preferência
   // só puder ser atendida quebrando a lei, a escala anterior é mantida (changed = false).
+  //
+  // opts.edits = [{ empId, date, code }] (code 'F' ou id de turno): ajustes pontuais pedidos ("Ana trabalha de
+  // manhã dia 20", "troca A com B"). Cada ajuste só entra se a escala final não ficar com mais erros do que antes;
+  // os recusados voltam em "rejected" com o motivo. Ausências informadas (ctx.lock) ficam sempre de folga.
   async function applyPreferences(ctx, rowsIn, opts) {
     opts = opts || {};
     const score = ev => ev.errors * 1000 + ev.warnings * 100;
-    const start = cloneRows(rowsIn);
-    const evStart = evaluate(ctx, start, true);
-    let best = { rows: start, ev: evStart, sc: score(evStart), same: true };
-    const consider = res => {
-      const ev = evaluate(ctx, res.rows, true), sc = score(ev);
-      if (sc < best.sc) best = { rows: res.rows, ev: ev, sc: sc, same: false };
-    };
+    const base = cloneRows(rowsIn);
+    Object.keys(ctx.lock || {}).forEach(id => {
+      if (!base[id]) return;
+      Object.keys(ctx.lock[id]).forEach(i => { base[id][+i] = 'F'; });
+    });
+    const evBase = evaluate(ctx, base, true);
     const seed0 = opts.seed != null ? opts.seed : Date.now() & 0x7fffffff;
-    const total = 1 + (opts.rescues || 3);
-    let n = 0;
-    const prog = p => { if (opts.onProgress) opts.onProgress((n + p) / total); };
-    consider(await optimize(ctx, cloneRows(start), { penalty: 3, iterations: 16000, T0: 12, seed: seed0, onProgress: prog }));
-    // ainda com erro de regra: tenta de novo, mudando menos a escala (como o botão Corrigir)
-    for (let t = 0; t < (opts.rescues || 3) && best.ev.errors > 0; t++) {
-      n = t + 1;
-      consider(await optimize(ctx, cloneRows(best.rows), { penalty: 20, iterations: 12000, T0: 10, seed: seed0 + 101 * (t + 1), onProgress: prog }));
+    const rescues = opts.rescues || 3;
+    let step = 0, steps = 1;
+    const prog = p => { if (opts.onProgress) opts.onProgress(Math.min(0.99, (step + p) / steps)); };
+
+    // ajustes válidos x recusados de saída
+    const rejected = [];
+    const edits = [];
+    (opts.edits || []).forEach(ed => {
+      const i = ctx.dates.indexOf(ed.date);
+      if (!base[ed.empId] || i < PAD || i >= PAD + ctx.N) return rejected.push({ edit: ed, why: 'fora do período da escala' });
+      if (ed.code !== 'F' && !ctx.shiftMap[ed.code]) return rejected.push({ edit: ed, why: 'turno inexistente' });
+      if (ctx.lock && ctx.lock[ed.empId] && ctx.lock[ed.empId][i] === 'F' && ed.code !== 'F') return rejected.push({ edit: ed, why: 'a pessoa está ausente nesse dia' });
+      // dois ajustes na mesma célula: vale o último
+      const dup = edits.findIndex(x => x.empId === ed.empId && x.idx === i);
+      if (dup >= 0) edits.splice(dup, 1);
+      edits.push({ empId: ed.empId, date: ed.date, idx: i, code: ed.code });
+    });
+
+    async function attempt(list) {
+      const rows0 = cloneRows(base), locks = {};
+      list.forEach(ed => { rows0[ed.empId][ed.idx] = ed.code; (locks[ed.empId] = locks[ed.empId] || {})[ed.idx] = ed.code; });
+      const ev0 = evaluate(ctx, rows0, true);
+      let best = { rows: rows0, ev: ev0, sc: score(ev0) };
+      const consider = res => {
+        const ev = evaluate(ctx, res.rows, true), sc = score(ev);
+        if (sc < best.sc) best = { rows: res.rows, ev: ev, sc: sc };
+      };
+      consider(await optimize(ctx, cloneRows(rows0), { penalty: 3, iterations: 16000, T0: 12, seed: seed0 + step, locks: locks, onProgress: prog }));
+      // ainda com erro de regra: tenta de novo, mudando menos a escala (como o botão Corrigir)
+      for (let t = 0; t < rescues && best.ev.errors > 0; t++) {
+        consider(await optimize(ctx, cloneRows(best.rows), { penalty: 20, iterations: 12000, T0: 10, seed: seed0 + step + 101 * (t + 1), locks: locks, onProgress: prog }));
+      }
+      step++;
+      return best;
     }
+
+    let final = null, applied = [];
+    if (edits.length) {
+      steps = 1 + edits.length;
+      const all = await attempt(edits);
+      if (all.ev.errors <= evBase.errors) { final = all; applied = edits; }
+      else {
+        // entra um por vez, só os que não pioram as regras
+        let acc = [];
+        for (const ed of edits) {
+          const r = await attempt(acc.concat([ed]));
+          if (r.ev.errors <= evBase.errors) { acc.push(ed); final = r; }
+          else rejected.push({ edit: ed, why: 'quebraria uma regra da escala' });
+        }
+        applied = acc;
+      }
+    }
+    if (!final) { steps = steps + 1; final = await attempt([]); }
+    // garantia final: nunca mais erros do que o ponto de partida
+    if (final.ev.errors > evBase.errors) { final = { rows: base, ev: evBase, sc: score(evBase) }; applied = []; }
     if (opts.onProgress) opts.onProgress(1);
-    // nunca devolve algo pior em erros do que o ponto de partida
-    if (best.ev.errors > evStart.errors) best = { rows: start, ev: evStart, sc: score(evStart), same: true };
-    return { rows: best.rows, ev: best.ev, changed: !best.same, errors: best.ev.errors };
+    let changed = false;
+    for (const id of Object.keys(rowsIn)) {
+      for (let i = PAD; i < PAD + ctx.N && !changed; i++) if ((final.rows[id][i] || null) !== (rowsIn[id][i] || null)) changed = true;
+      if (changed) break;
+    }
+    return { rows: final.rows, ev: final.ev, changed: changed, errors: final.ev.errors, applied: applied, rejected: rejected };
   }
 
   /* ---------- dados de exemplo ---------- */

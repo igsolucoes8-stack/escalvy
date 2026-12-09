@@ -465,3 +465,11 @@ td.cell.flash > div, th.flash { animation: flash 1.4s ease; }
 .legal ul { padding-left: 20px; display: grid; gap: 6px; }
 .legal a { color: var(--brand); }
 .legal .msg { background: var(--fill); color: var(--mut); }
+
+/* assistente: resposta no painel "Pedir à IA" */
+.ask-reply { background: var(--fill); border-radius: 18px; padding: 14px 16px; margin-bottom: 14px; font-size: 15px; line-height: 1.45; }
+.ask-reply .q { font-size: 13px; color: var(--faint); margin-bottom: 6px; }
+.ask-reply .a { white-space: pre-wrap; margin: 0 0 6px; }
+.ask-reply ul { margin: 6px 0 0; padding-left: 18px; }
+.ask-reply li { margin: 3px 0; }
+.ask-reply ul.warn { color: var(--warn, #b45309); }

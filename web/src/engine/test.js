@@ -356,5 +356,35 @@ const has = (ev, type) => ev.violations.some(v => v.type === type);
     assert(ev.violations.some(v => v.type === 'cobertura' && /não é usado/.test(v.msg)), 'o déficit explica por que o turno não é usado');
     console.log('OK turnos ilegais por si só (acima do limite ou sem intervalo) não são usados e o aviso explica o motivo');
   }
+  /* 17) ausência por data e ajuste pontual: o motor respeita a ausência e só aceita o ajuste que não quebra regra */
+  {
+    const s = clone(stCct);
+    const ctx0 = E.makeCtx(s);
+    const g = await E.generate(ctx0, E.buildRows(ctx0, {}), { seed: 9 });
+    const ids = ctx0.employees.map(e => e.id);
+    // férias de 5 dias seguidos de e1
+    const dias = [0, 1, 2, 3, 4].map(k => E.addDays(s.start, 7 + k));
+    s.employees = s.employees.map(e => e.id === ids[0] ? Object.assign({}, e, { indisponivel: dias }) : e);
+    const ctx = E.makeCtx(s);
+    // 1) gerar do zero já respeita a ausência
+    const g2 = await E.generate(ctx, E.buildRows(ctx, {}), { seed: 9 });
+    dias.forEach(d => assert.strictEqual(g2.rows[ids[0]][ctx.dates.indexOf(d)], "F", "gerador não escala quem está ausente"));
+    assert.strictEqual(E.evaluate(ctx, g2.rows).errors, 0, "gerar com ausência não cria erro de regra");
+    // 2) escala pronta + ausência nova: o motor tira a pessoa do dia e não cria erro
+    const out = await E.applyPreferences(ctx, g.rows);
+    dias.forEach(d => assert.strictEqual(out.rows[ids[0]][ctx.dates.indexOf(d)], "F"));
+    assert.strictEqual(out.errors, 0);
+    assert(!E.evaluate(ctx, out.rows).violations.some(v => v.type === "indisponivel"), "ninguém trabalha em dia bloqueado");
+    // 3) ajuste pontual válido entra; ajuste em dia de ausência é recusado com motivo
+    const outroDia = E.addDays(s.start, 15);
+    const r = await E.applyPreferences(ctx, out.rows, { edits: [
+      { empId: ids[1], date: outroDia, code: "F" },
+      { empId: ids[0], date: dias[0], code: "m" }] });
+    assert.strictEqual(r.errors, 0, "ajustes pontuais não criam erro");
+    assert.strictEqual(r.rows[ids[1]][ctx.dates.indexOf(outroDia)], "F", "o ajuste válido foi aplicado");
+    assert(r.rejected.some(x => x.edit.empId === ids[0] && /ausente/.test(x.why)), "pedir turno a quem está ausente é recusado");
+    assert.strictEqual(r.rows[ids[0]][ctx.dates.indexOf(dias[0])], "F");
+    console.log("OK ausência por data e ajuste pontual: respeita a ausência, aplica o que pode e recusa o resto com motivo");
+  }
   console.log('TUDO OK');
 })().catch(e => { console.error(e); process.exit(1); });
