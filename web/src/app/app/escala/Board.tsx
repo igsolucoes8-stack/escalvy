@@ -318,9 +318,14 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
     const emps2 = employeesProp.map((e) => (next[e.id] ? { ...e, ...next[e.id] } : e));
     const ctx2 = E.makeCtx({ rules, shifts, employees: emps2, start, weeks });
     const rows2 = E.buildRows(ctx2, grid);
-    const out = await runBusy('A IA está ajustando a escala…', (prog) => E.optimize(ctx2, rows2, { penalty: 3, iterations: 16000, T0: 12, onProgress: prog }));
+    // E.applyPreferences garante que o ajuste nunca deixa a escala com mais erros de regra do que antes
+    const out = await runBusy('A IA está ajustando a escala…', (prog) => E.applyPreferences(ctx2, rows2, { onProgress: prog }));
     applyRows(out.rows, employeesProp.map((e) => e.id));
-    showToast(`Entendi: ${said} Escala ajustada.`, 8000);
+    const touched = new Set<string>(res.updates.map((u) => u.id));
+    const unmet = out.ev.violations.filter((v: any) => v.type === 'preferencia' && touched.has(v.empId)).length;
+    if (out.errors > 0) return showToast(`Entendi: ${said} Atenção: ainda há ${out.errors} erro(s) de regra na escala; use “Corrigir”.`, 9000);
+    if (!out.changed) return showToast(`Entendi: ${said} Preferência anotada, mas a escala atual foi mantida: mudar quebraria uma regra ou não melhora nada.`, 9000);
+    showToast(`Entendi: ${said} Escala ajustada, sem quebrar nenhuma regra.` + (unmet ? ` ${unmet} dia(s) do pedido não deu para atender sem quebrar a regra ou a cobertura.` : ''), 9000);
   }
 
   /* ---------- teclado e menu ---------- */

@@ -774,6 +774,35 @@
     return best;
   }
 
+  // Reajusta uma escala pronta depois que as preferências de alguém mudaram (pedido à IA).
+  // Garantia: o resultado NUNCA tem mais erros de regra do que a escala de partida; se a preferência
+  // só puder ser atendida quebrando a lei, a escala anterior é mantida (changed = false).
+  async function applyPreferences(ctx, rowsIn, opts) {
+    opts = opts || {};
+    const score = ev => ev.errors * 1000 + ev.warnings * 100;
+    const start = cloneRows(rowsIn);
+    const evStart = evaluate(ctx, start, true);
+    let best = { rows: start, ev: evStart, sc: score(evStart), same: true };
+    const consider = res => {
+      const ev = evaluate(ctx, res.rows, true), sc = score(ev);
+      if (sc < best.sc) best = { rows: res.rows, ev: ev, sc: sc, same: false };
+    };
+    const seed0 = opts.seed != null ? opts.seed : Date.now() & 0x7fffffff;
+    const total = 1 + (opts.rescues || 3);
+    let n = 0;
+    const prog = p => { if (opts.onProgress) opts.onProgress((n + p) / total); };
+    consider(await optimize(ctx, cloneRows(start), { penalty: 3, iterations: 16000, T0: 12, seed: seed0, onProgress: prog }));
+    // ainda com erro de regra: tenta de novo, mudando menos a escala (como o botão Corrigir)
+    for (let t = 0; t < (opts.rescues || 3) && best.ev.errors > 0; t++) {
+      n = t + 1;
+      consider(await optimize(ctx, cloneRows(best.rows), { penalty: 20, iterations: 12000, T0: 10, seed: seed0 + 101 * (t + 1), onProgress: prog }));
+    }
+    if (opts.onProgress) opts.onProgress(1);
+    // nunca devolve algo pior em erros do que o ponto de partida
+    if (best.ev.errors > evStart.errors) best = { rows: start, ev: evStart, sc: score(evStart), same: true };
+    return { rows: best.rows, ev: best.ev, changed: !best.same, errors: best.ev.errors };
+  }
+
   /* ---------- dados de exemplo ---------- */
   function demoState(startISO) {
     return {
@@ -804,7 +833,7 @@
     addDays, dowOf, fmtDM, fmtBR, fmtH, mondayOnOrAfter, minToHHMM, regimeAt, regimesDoPeriodo,
     makeCtx, buildRows, cloneRows, validateEmployee, coverageStats, evaluate,
     weeklyStats, bankProjection, summary, ageAt, isMenor,
-    optimize, generate, demoState
+    optimize, generate, applyPreferences, demoState
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
   root.Engine = Engine;

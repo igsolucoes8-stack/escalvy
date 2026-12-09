@@ -72,6 +72,47 @@ function makeCase(seed) {
 module.exports = { makeCase };
 if (require.main !== module) return; // importado por outro script: não roda a bateria
 
+// node fuzz.js ia [casos] [semente]  — pedidos à IA aleatórios (folga fixa / turno fixo, inclusive absurdos)
+// sobre uma escala pronta; usa a mesma rotina do app (E.applyPreferences). A escala NUNCA pode ficar com erro de regra.
+if (process.argv[2] === 'ia') {
+  (async () => {
+    const N = +process.argv[3] || 30, S0 = +process.argv[4] || 1;
+    let tot = 0, bad = [], pedidos = 0, semMudar = 0;
+    for (let k = 0; k < N; k++) {
+      const seed = S0 + k, c = makeCase(seed), ctx = E.makeCtx(c.cfg);
+      if (!ctx.shifts.some(s => s.netH <= 8.4 + 1e-9 && s.brk >= s.needBrk)) continue;
+      const g = await E.generate(ctx, E.buildRows(ctx, {}), { seed });
+      let rows = g.rows, emps = c.cfg.employees;
+      const r = rng(seed * 13 + 5);
+      // 3 rodadas de pedidos seguidos, cada uma com 1 a 4 pessoas alteradas
+      for (let round = 0; round < 3; round++) {
+        const nPed = 1 + Math.floor(r() * 4);
+        emps = emps.map(e => Object.assign({}, e));
+        for (let i = 0; i < nPed; i++) {
+          const e = emps[Math.floor(r() * emps.length)]; pedidos++;
+          const q = r();
+          if (q < 0.35) e.folgaFixa = [Math.floor(r() * 7)];
+          else if (q < 0.55) e.folgaFixa = [6, 0];
+          else if (q < 0.7) e.folgaFixa = [0, 1, 2, 3, 4, 5, 6].filter(() => r() < 0.8); // absurdo: quase todos os dias
+          else if (q < 0.85) e.turno = c.cfg.shifts[Math.floor(r() * c.cfg.shifts.length)].id;
+          else { e.folgaFixa = []; e.turno = ''; }
+        }
+        const ctx2 = E.makeCtx(Object.assign({}, c.cfg, { employees: emps }));
+        const before = E.evaluate(ctx2, rows, true);
+        const out = await E.applyPreferences(ctx2, rows);
+        const full = E.evaluate(ctx2, out.rows);
+        tot++;
+        if (!out.changed) semMudar++;
+        if (full.errors > 0) { bad.push({ seed, round, errs: full.violations.filter(v => v.sev === 'erro').map(v => v.type), before: before.errors }); break; }
+        rows = out.rows;
+      }
+      process.stdout.write(bad.length && bad[bad.length - 1].seed === seed ? 'E' : '.');
+    }
+    console.log('\nIA: ' + tot + ' rodadas, ' + pedidos + ' pedidos, ' + bad.length + ' com erro, ' + semMudar + ' mantiveram a escala anterior');
+    bad.forEach(b => console.log('  seed ' + b.seed + ' rodada ' + b.round + ' ' + JSON.stringify(b.errs.reduce((a, t) => (a[t] = (a[t] || 0) + 1, a), {})) + ' (antes: ' + b.before + ')'));
+    process.exit(bad.length ? 1 : 0);
+  })();
+} else
 // node fuzz.js corr [casos] [semente]  — edições manuais aleatórias + botão "Corrigir" (como o app faz)
 if (process.argv[2] === 'corr') {
   (async () => {

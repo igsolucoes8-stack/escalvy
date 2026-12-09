@@ -11,7 +11,7 @@
     "test:email": "tsx scripts/test-email.ts",
     "test:import": "tsx scripts/test-import.ts",
     "test:engine": "node src/engine/test.js && node src/engine/test-nl.js",
-    "test:fuzz": "node src/engine/fuzz.js 40 1 && node src/engine/fuzz.js corr 20 500"
+    "test:fuzz": "node src/engine/fuzz.js 40 1 && node src/engine/fuzz.js corr 20 500 && node src/engine/fuzz.js ia 20 900"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
