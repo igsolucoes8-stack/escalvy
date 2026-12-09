@@ -544,7 +544,8 @@
 
   function softCost(ctx, emp, row) {
     let c = 0;
-    const pref = emp.turno && ctx.shiftMap[emp.turno] ? emp.turno : null;
+    // a preferência só conta se o turno preferido for permitido à pessoa (aprendiz e menor têm limites legais)
+    const pref = emp.turno && ctx.shiftMap[emp.turno] && allowedShifts(ctx, emp).indexOf(ctx.shiftMap[emp.turno]) >= 0 ? emp.turno : null;
     const alvo = ctx.rules.alvoFolgas;
     // 5x2 de verdade: 5 dias trabalhados e 2 de folga; folga além do alvo = carga abaixo do contratado
     for (let w = 0; w < ctx.weeks; w++) {
@@ -554,6 +555,15 @@
         if (!(cd && cd !== 'F' && ctx.shiftMap[cd])) offs++;
       }
       if (offs > alvo) c += 40 * (offs - alvo);
+      // carga abaixo do contratado: evita que turnos curtos (ex.: o de 6h do aprendiz) sejam dados a quem tem jornada cheia
+      let hours = 0;
+      for (let i = PAD + w * 7; i < PAD + w * 7 + 7; i++) {
+        const cd = row[i];
+        if (cd && cd !== 'F' && ctx.shiftMap[cd]) hours += ctx.shiftMap[cd].netH;
+      }
+      const dayMax = Math.max.apply(null, allowedShifts(ctx, emp).map(s => s.netH));
+      const target = Math.min(weekCarga(ctx, emp, w), dayMax * (7 - alvo));
+      if (hours < target - 2.5) c += 10 * (target - 2.5 - hours);
     }
     for (let i = PAD; i < PAD + ctx.N; i++) {
       const code = row[i];
@@ -581,6 +591,18 @@
   }
   const tick = () => new Promise(r => setTimeout(r, 0));
 
+  // Turnos que a pessoa pode fazer sem quebrar a proteção do menor (sem noturno, até 8h) ou do aprendiz (até 6h, ou 8h
+  // com fundamental completo). Se nenhum turno da empresa serve, devolve todos: a escala aponta o problema em vez de esconder.
+  function allowedShifts(ctx, e) {
+    const cache = ctx._allowed || (ctx._allowed = {});
+    if (cache[e.id]) return cache[e.id];
+    const d0 = ctx.dates[PAD], d1 = ctx.dates[PAD + ctx.N - 1];
+    const menor = isMenor(e, d0) || isMenor(e, d1);
+    const cap = e.aprendiz ? (e.aprendizFundamental ? 8 : 6) : Infinity;
+    const ok = ctx.shifts.filter(s => !(menor && (s.nightMin > 0 || s.netH > 8 + 1e-9)) && s.netH <= cap + 1e-9);
+    return (cache[e.id] = ok.length ? ok : ctx.shifts);
+  }
+
   function initWeek(ctx, emp, row, w, k, rnd) {
     const a = PAD + w * 7;
     const fixed = emp.folgaFixa || [];
@@ -593,9 +615,11 @@
       const pick = cand.length ? cand[Math.floor(rnd() * cand.length)] : Math.floor(rnd() * 7);
       if (offs.indexOf(pick) < 0) offs.push(pick);
     }
-    const withMin = ctx.shifts.filter(s => s.min > 0);
-    const pool = withMin.length ? withMin : ctx.shifts;
-    const sid = emp.turno && ctx.shiftMap[emp.turno] ? emp.turno : pool[k % pool.length].id;
+    const allowed = allowedShifts(ctx, emp);
+    const withMin = allowed.filter(s => s.min > 0);
+    const pool = withMin.length ? withMin : allowed;
+    const prefOk = emp.turno && ctx.shiftMap[emp.turno] && allowed.indexOf(ctx.shiftMap[emp.turno]) >= 0;
+    const sid = prefOk ? emp.turno : pool[k % pool.length].id;
     for (let d = 0; d < 7; d++) row[a + d] = offs.indexOf(d) >= 0 ? 'F' : sid;
   }
 
@@ -642,10 +666,11 @@
     cur += covCur;
     let best = cloneRows(rows), bestCost = cur;
 
-    const sids = ctx.shifts.map(s => s.id);
+    const sidsOf = {};
+    ctx.employees.forEach(e => { sidsOf[e.id] = allowedShifts(ctx, e).map(s => s.id); });
     const isW = (row, i) => { const c = row[i]; return !!(c && c !== 'F' && ctx.shiftMap[c]); };
 
-    function move(row) {
+    function move(row, sids) {
       const w = rint(weeks), a = PAD + w * 7, r = rnd();
       const undo = [];
       const set = (i, v) => { undo.push([i, row[i]]); row[i] = v; };
@@ -685,7 +710,7 @@
       const t = T0 * Math.pow(T1 / T0, it / iters);
       const e = mutable[rint(mutable.length)];
       const row = rows[e.id];
-      const undo = move(row);
+      const undo = move(row, sidsOf[e.id]);
       if (!undo) continue;
       const nE = empCost(e, row);
       const nC = coverageCost(ctx, rows);

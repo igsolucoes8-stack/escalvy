@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
@@ -38,18 +39,22 @@ export interface Ctx {
 }
 
 // Contexto do usuário logado: quem é, em quais empresas está e qual é a ativa.
-export async function getContext(): Promise<Ctx> {
+// `cache` faz o layout e a página dividirem o mesmo resultado dentro de uma requisição (antes cada um repetia 3 idas ao banco).
+export const getContext = cache(async (): Promise<Ctx> => {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect('/login');
 
-  const { data: memberships } = await supabase
-    .from('memberships')
-    .select('role, unit_id, organization_id, organizations(id, name, activity)')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: true });
+  const [{ data: memberships }, { data: profile }] = await Promise.all([
+    supabase
+      .from('memberships')
+      .select('role, unit_id, organization_id, organizations(id, name, activity)')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: true }),
+    supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle(),
+  ]);
 
   if (!memberships || memberships.length === 0) redirect('/onboarding');
 
@@ -58,8 +63,6 @@ export async function getContext(): Promise<Ctx> {
   const active = rows.find((m) => m.organization_id === wanted) ?? rows[0];
   const org = Array.isArray(active.organizations) ? active.organizations[0] : active.organizations;
   const role = active.role as Role;
-
-  const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
 
   return {
     userId: user.id,
@@ -80,4 +83,4 @@ export async function getContext(): Promise<Ctx> {
     canSeeSalary: role === 'owner' || role === 'admin' || role === 'hr',
     canEditTeam: role === 'owner' || role === 'admin' || role === 'hr' || role === 'manager',
   };
-}
+});

@@ -40,8 +40,25 @@ assert.strictEqual(r.acts.length, 0); assert.strictEqual(r.unknown.length, 1);
 const r2 = NL.parseRequest('Diana folga sexta', [{ id: 'a', name: 'Ana Souza' }], shifts);
 assert.strictEqual(r2.acts.length, 0);
 
+// duas pessoas com o mesmo primeiro nome: nunca aplica à pessoa errada
+const dup = [{ id: 'a1', name: 'Ana Souza' }, { id: 'a2', name: 'Ana Lima' }, { id: 'd1', name: 'Diego Alves' }];
+let rd = NL.parseRequest('Ana folga sábado', dup, shifts);
+assert.strictEqual(rd.acts.length, 0, 'ambíguo: não aplica a ninguém');
+assert(/Ana Souza, Ana Lima/.test(rd.unknown[0]) && /nome completo/.test(rd.unknown[0]), 'explica quem são e pede o nome completo');
+rd = NL.parseRequest('Ana Lima folga sábado', dup, shifts);
+assert.deepStrictEqual(rd.acts.map(a => a.id), ['a2'], 'nome completo resolve');
+rd = NL.parseRequest('Ana Souza folga domingo', dup, shifts);
+assert.deepStrictEqual(rd.acts.map(a => a.id), ['a1'], 'nome completo resolve (outra Ana)');
+rd = NL.parseRequest('Diego e Ana Lima folgam sábado', dup, shifts);
+assert.deepStrictEqual(rd.acts.map(a => a.id).sort(), ['a2', 'd1'], 'mistura nome completo e primeiro nome único');
+rd = NL.parseRequest('Diego e Ana folgam sábado', dup, shifts);
+assert.deepStrictEqual(rd.acts.map(a => a.id), ['d1'], 'aplica ao Diego e avisa sobre a Ana ambígua');
+assert.strictEqual(rd.unknown.length, 1);
+rd = NL.parseRequest('Lima folga sábado', dup, shifts);
+assert.strictEqual(rd.acts.length, 0);
+
 // aplicar
-let st = NL.applyToEmployee({ folgaFixa: [0], turno: '' }, [{ id: 'e1', kind: 'days', days: [6] }, { id: 'e1', kind: 'turno', value: 't' }]);
+let st =NL.applyToEmployee({ folgaFixa: [0], turno: '' }, [{ id: 'e1', kind: 'days', days: [6] }, { id: 'e1', kind: 'turno', value: 't' }]);
 assert.deepStrictEqual(st, { folgaFixa: [0, 6], turno: 't' });
 st = NL.applyToEmployee(st, [{ id: 'e1', kind: 'rmdays', days: [0] }]);
 assert.deepStrictEqual(st, { folgaFixa: [6], turno: 't' });

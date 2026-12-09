@@ -136,7 +136,7 @@ export default function RulesForm({ initialRules, initialShifts, canEdit }: { in
           </div>
           {canEdit && (
             <div style={{ display: 'flex', gap: 10 }}>
-              <input className="input" type="date" value={holiday} onChange={(e) => setHoliday(e.target.value)} aria-label="Data do feriado" />
+              <input className="input" style={{ minWidth: 0, flex: 1 }} type="date" value={holiday} onChange={(e) => setHoliday(e.target.value)} aria-label="Data do feriado" />
               <button
                 type="button"
                 className="btn tint"

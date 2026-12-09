@@ -318,5 +318,26 @@ const has = (ev, type) => ev.violations.some(v => v.type === type);
     assert(ev.violations.some(v => v.type === 'cobertura'), 'o déficit de cobertura fica visível');
     console.log('OK sem convenção: ninguém trabalha em feriado e o déficit de cobertura é mostrado, sem violar regra');
   }
+  /* 15) aprendiz e menor: o gerador só usa turnos permitidos e continua escalando a pessoa */
+  {
+    const s = clone(stCct);
+    s.shifts.push({ id: 'a', name: 'Aprendiz 6h', start: '09:00', end: '16:00', brk: 60, min: 0 });
+    s.employees.push({ id: 'ap1', name: 'Aprendiz Um', role: 'Aux', turno: 'm', folgaFixa: [], aprendiz: true, nascimento: '2008-06-15', sexo: 'F' });
+    s.employees.push({ id: 'mn1', name: 'Menor Um', role: 'Aux', turno: 't', folgaFixa: [], nascimento: '2009-06-15', sexo: 'M' });
+    const ctx = E.makeCtx(s);
+    const g = await E.generate(ctx, E.buildRows(ctx, {}), { seed: 5 });
+    const ev = E.evaluate(ctx, g.rows);
+    assert(!has(ev, 'protecao'), 'com um turno de 6h, aprendiz e menor não ficam fora da regra');
+    const dias = g.rows['ap1'].slice(P, P + ctx.N).filter(c => c && c !== 'F').length;
+    assert(dias >= 14, 'o aprendiz continua trabalhando (' + dias + ' dias em 28), não vira só folga');
+    assert(g.rows['ap1'].slice(P, P + ctx.N).every(c => !c || c === 'F' || c === 'a'), 'o aprendiz só usa o turno de 6h');
+    // sem turno de 6h, o problema aparece em vez de ser escondido
+    const q = clone(stCct);
+    q.employees.push({ id: 'ap1', name: 'Aprendiz Um', role: 'Aux', turno: '', folgaFixa: [], aprendiz: true, nascimento: '2008-06-15' });
+    const c2 = E.makeCtx(q);
+    const g2 = await E.generate(c2, E.buildRows(c2, {}), { seed: 5 });
+    assert(has(E.evaluate(c2, g2.rows), 'protecao'), 'sem turno de até 6h, a violação do aprendiz é mostrada');
+    console.log('OK aprendiz e menor: o gerador usa só turnos permitidos e mostra o problema quando não há turno adequado');
+  }
   console.log('TUDO OK');
 })().catch(e => { console.error(e); process.exit(1); });

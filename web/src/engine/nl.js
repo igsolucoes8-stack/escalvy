@@ -17,15 +17,45 @@
   const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const esc = s => s.replace(/[^a-z0-9 ]/g, '');
 
+  // Quem a frase cita: nome completo, ou o primeiro nome. Se vários têm o mesmo primeiro nome, só aceita
+  // quando outro pedaço do nome aparece na frase ("Ana Silva"); do contrário devolve o grupo como ambíguo.
+  function matchEmployees(cl, employees) {
+    const emps = [], ambiguous = [], used = {};
+    employees.forEach(function (e) {
+      const n = norm(e.name).trim();
+      if (n && cl.indexOf(n) >= 0) { emps.push(e); used[e.id] = 1; }
+    });
+    const groups = {};
+    employees.forEach(function (e) {
+      const first = esc(norm(e.name).trim().split(/\s+/)[0]);
+      if (first && new RegExp('\\b' + first + '\\b').test(cl)) (groups[first] = groups[first] || []).push(e);
+    });
+    Object.keys(groups).forEach(function (k) {
+      const g = groups[k];
+      if (g.some(e => used[e.id])) return; // já resolvido pelo nome completo
+      if (g.length === 1) { emps.push(g[0]); return; }
+      const narrowed = g.filter(function (e) {
+        return norm(e.name).trim().split(/\s+/).slice(1).some(t => esc(t).length > 1 && new RegExp('\\b' + esc(t) + '\\b').test(cl));
+      });
+      if (narrowed.length === 1) emps.push(narrowed[0]);
+      else ambiguous.push(g);
+    });
+    return { emps: emps, ambiguous: ambiguous };
+  }
+
   // employees: [{id, name}]   shifts: [{id, name}]
   function parseRequest(text, employees, shifts) {
     const acts = [], unknown = [];
     norm(text).split(/[;\n.]+/).map(s => s.trim()).filter(Boolean).forEach(function (cl) {
-      const emps = employees.filter(function (e) {
-        const n = norm(e.name).trim(), first = esc(n.split(/\s+/)[0]);
-        return (first && new RegExp('\\b' + first + '\\b').test(cl)) || cl.indexOf(n) >= 0;
-      });
-      if (!emps.length) { unknown.push(cl); return; }
+      const found = matchEmployees(cl, employees);
+      const emps = found.emps;
+      if (found.ambiguous.length) {
+        // nunca aplica o pedido à pessoa errada: pede o nome completo
+        found.ambiguous.forEach(function (g) {
+          unknown.push(cl + ' (há ' + g.length + ' pessoas com esse nome: ' + g.map(e => e.name).join(', ') + '; escreva o nome completo)');
+        });
+      }
+      if (!emps.length) { if (!found.ambiguous.length) unknown.push(cl); return; }
 
       const days = [];
       DIAS.forEach(function (p) { if (new RegExp('\\b' + p[0]).test(cl) && days.indexOf(p[1]) < 0) days.push(p[1]); });
