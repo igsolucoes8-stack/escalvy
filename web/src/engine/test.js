@@ -331,13 +331,30 @@ const has = (ev, type) => ev.violations.some(v => v.type === type);
     const dias = g.rows['ap1'].slice(P, P + ctx.N).filter(c => c && c !== 'F').length;
     assert(dias >= 14, 'o aprendiz continua trabalhando (' + dias + ' dias em 28), não vira só folga');
     assert(g.rows['ap1'].slice(P, P + ctx.N).every(c => !c || c === 'F' || c === 'a'), 'o aprendiz só usa o turno de 6h');
-    // sem turno de 6h, o problema aparece em vez de ser escondido
+    // sem turno de 6h, o aprendiz fica de folga (nunca é escalado fora da lei) e o aviso explica o motivo
     const q = clone(stCct);
     q.employees.push({ id: 'ap1', name: 'Aprendiz Um', role: 'Aux', turno: '', folgaFixa: [], aprendiz: true, nascimento: '2008-06-15' });
     const c2 = E.makeCtx(q);
     const g2 = await E.generate(c2, E.buildRows(c2, {}), { seed: 5 });
-    assert(has(E.evaluate(c2, g2.rows), 'protecao'), 'sem turno de até 6h, a violação do aprendiz é mostrada');
-    console.log('OK aprendiz e menor: o gerador usa só turnos permitidos e mostra o problema quando não há turno adequado');
+    const ev2 = E.evaluate(c2, g2.rows);
+    assert(!has(ev2, 'protecao'), 'aprendiz nunca fica em turno proibido');
+    assert(g2.rows['ap1'].slice(P, P + c2.N).every(c => !c || c === 'F'), 'sem turno adequado, o aprendiz fica de folga');
+    assert(has(ev2, 'sem_turno'), 'o aviso explica que falta um turno adequado');
+    assert.strictEqual(ev2.errors, 0, 'a escala continua sem erro');
+    console.log('OK aprendiz e menor: só turnos permitidos; sem turno adequado ficam de folga com aviso, sem erro');
+  }
+  /* 16) turno que o próprio horário viola a lei (acima do limite diário ou sem intervalo) nunca é usado */
+  {
+    const s = clone(stCct);
+    s.shifts.push({ id: 'x', name: 'Longo', start: '06:00', end: '16:30', brk: 60, min: 2 }); // 9,5h líquidas
+    s.shifts.push({ id: 'y', name: 'Sem intervalo', start: '09:00', end: '18:00', brk: 0, min: 1 });
+    const ctx = E.makeCtx(s);
+    const g = await E.generate(ctx, E.buildRows(ctx, {}), { seed: 3 });
+    const ev = E.evaluate(ctx, g.rows);
+    assert.strictEqual(ev.errors, 0, 'sem erro de jornada nem de intervalo');
+    ctx.employees.forEach(e => assert(g.rows[e.id].every(c => c !== 'x' && c !== 'y'), 'turnos ilegais não são usados'));
+    assert(ev.violations.some(v => v.type === 'cobertura' && /não é usado/.test(v.msg)), 'o déficit explica por que o turno não é usado');
+    console.log('OK turnos ilegais por si só (acima do limite ou sem intervalo) não são usados e o aviso explica o motivo');
   }
   console.log('TUDO OK');
 })().catch(e => { console.error(e); process.exit(1); });

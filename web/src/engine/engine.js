@@ -63,7 +63,8 @@
     preferencia: 'Folga fixa',
     horas_extras: 'Horas extras',
     banco: 'Banco de horas',
-    cobertura: 'Cobertura'
+    cobertura: 'Cobertura',
+    sem_turno: 'Sem turno permitido'
   };
 
   // Base normativa mostrada em cada alerta. "(hipótese a confirmar)" some quando a vigência é confirmada.
@@ -81,7 +82,8 @@
     preferencia: 'Combinado com o funcionário',
     horas_extras: 'CLT art. 59 (adicional mínimo de 50%). Pagar extras não dispensa os repousos',
     banco: 'CLT art. 59 §§ 2º, 5º e 6º (prazos do banco de horas)',
-    cobertura: 'Demanda mínima definida pela empresa'
+    cobertura: 'Demanda mínima definida pela empresa',
+    sem_turno: 'CLT arts. 404, 411-413 e 432; CF art. 7º, XXXIII (conferir texto oficial)'
   };
 
   // Peso de cada tipo na função de custo do gerador
@@ -452,6 +454,13 @@
       }
     }
 
+    // menor/aprendiz sem nenhum turno permitido: fica de folga em vez de ser escalado fora da lei
+    if (isProtected(ctx, emp) && !allowedShifts(ctx, emp).length) {
+      mk('sem_turno', 'aviso', [dates[PAD]], 0, () => emp.name + ' não tem turno permitido: ' +
+        (emp.aprendiz ? 'aprendiz trabalha no máximo ' + (emp.aprendizFundamental ? '8h' : '6h') + ' por dia' : 'menor de 18 anos não faz turno noturno nem passa de 8h') +
+        '. Cadastre um turno adequado em Regras; até lá a pessoa fica de folga.');
+    }
+
     // folga fixa (preferência combinada com o funcionário)
     const fx = emp.folgaFixa || [];
     if (fx.length) {
@@ -491,7 +500,9 @@
             weight: s.min - p.by[s.id], src: fast ? '' : ctx.srcOf('cobertura'),
             msg: fast ? '' : fmtDM(p.date) + ' (' + DOW_SHORT[p.dow] + ') — ' + s.name + ': ' +
               p.by[s.id] + ' de ' + s.min + ' pessoas (déficit de cobertura; a escala não viola regras para preencher a vaga).' +
-              (ctx.holidays[p.date] && ctx.feriadoExigeCCT ? ' É feriado e, no comércio, isso exige convenção coletiva: se a sua autoriza, marque em Regras.' : '') });
+              (ctx.holidays[p.date] && ctx.feriadoExigeCCT ? ' É feriado e, no comércio, isso exige convenção coletiva: se a sua autoriza, marque em Regras.' : '') +
+              (s.brk < s.needBrk ? ' Este turno não tem o intervalo mínimo de ' + s.needBrk + ' min e por isso não é usado: ajuste em Regras.' : '') +
+              (s.netH > ctx.capDia(p.date) + 1e-9 ? ' Este turno passa do limite diário de ' + fmtH(ctx.capDia(p.date)) + ' e por isso não é usado: ajuste o horário em Regras.' : '') });
         }
       });
     });
@@ -561,7 +572,7 @@
         const cd = row[i];
         if (cd && cd !== 'F' && ctx.shiftMap[cd]) hours += ctx.shiftMap[cd].netH;
       }
-      const dayMax = Math.max.apply(null, allowedShifts(ctx, emp).map(s => s.netH));
+      const dayMax = Math.max(0, ...allowedShifts(ctx, emp).map(s => s.netH));
       const target = Math.min(weekCarga(ctx, emp, w), dayMax * (7 - alvo));
       if (hours < target - 2.5) c += 10 * (target - 2.5 - hours);
     }
@@ -591,16 +602,27 @@
   }
   const tick = () => new Promise(r => setTimeout(r, 0));
 
-  // Turnos que a pessoa pode fazer sem quebrar a proteção do menor (sem noturno, até 8h) ou do aprendiz (até 6h, ou 8h
-  // com fundamental completo). Se nenhum turno da empresa serve, devolve todos: a escala aponta o problema em vez de esconder.
+  // Turnos que a pessoa pode fazer sem quebrar a lei: jornada diária e intervalo do próprio turno, proteção do menor
+  // (sem noturno, até 8h) e do aprendiz (até 6h, ou 8h com fundamental completo).
+  // - Se nenhum turno da empresa passa e a pessoa é comum, devolve todos: o erro aparece e aponta o turno a corrigir.
+  // - Se a pessoa é menor/aprendiz e nenhum turno serve, devolve [] e ela fica de folga com um aviso
+  //   (nunca é escalada em turno proibido).
+  function isProtected(ctx, e) {
+    const d0 = ctx.dates[PAD], d1 = ctx.dates[PAD + ctx.N - 1];
+    return !!e.aprendiz || isMenor(e, d0) || isMenor(e, d1);
+  }
   function allowedShifts(ctx, e) {
     const cache = ctx._allowed || (ctx._allowed = {});
     if (cache[e.id]) return cache[e.id];
     const d0 = ctx.dates[PAD], d1 = ctx.dates[PAD + ctx.N - 1];
     const menor = isMenor(e, d0) || isMenor(e, d1);
     const cap = e.aprendiz ? (e.aprendizFundamental ? 8 : 6) : Infinity;
-    const ok = ctx.shifts.filter(s => !(menor && (s.nightMin > 0 || s.netH > 8 + 1e-9)) && s.netH <= cap + 1e-9);
-    return (cache[e.id] = ok.length ? ok : ctx.shifts);
+    let maxDay = 0;
+    for (let i = PAD; i < PAD + ctx.N; i++) maxDay = Math.max(maxDay, ctx.capDia(ctx.dates[i]));
+    const legal = ctx.shifts.filter(s => s.netH <= maxDay + 1e-9 && s.brk >= s.needBrk);
+    const ok = legal.filter(s => !(menor && (s.nightMin > 0 || s.netH > 8 + 1e-9)) && s.netH <= cap + 1e-9);
+    const res = ok.length ? ok : (isProtected(ctx, e) ? [] : ctx.shifts);
+    return (cache[e.id] = res);
   }
 
   function initWeek(ctx, emp, row, w, k, rnd) {
@@ -616,6 +638,7 @@
       if (offs.indexOf(pick) < 0) offs.push(pick);
     }
     const allowed = allowedShifts(ctx, emp);
+    if (!allowed.length) { for (let d = 0; d < 7; d++) row[a + d] = 'F'; return; }
     const withMin = allowed.filter(s => s.min > 0);
     const pool = withMin.length ? withMin : allowed;
     const prefOk = emp.turno && ctx.shiftMap[emp.turno] && allowed.indexOf(ctx.shiftMap[emp.turno]) >= 0;
@@ -629,8 +652,13 @@
     if (!ctx.shifts.length || !ctx.employees.length) return { rows: rows, cost: 0 };
     const rnd = mulberry32(opts.seed != null ? opts.seed : (Date.now() & 0x7fffffff));
     const rint = n => Math.floor(rnd() * n);
-    const mutable = ctx.employees.filter(e => !opts.mutable || opts.mutable.indexOf(e.id) >= 0);
+    const candidates = ctx.employees.filter(e => !opts.mutable || opts.mutable.indexOf(e.id) >= 0);
+    // quem não tem nenhum turno permitido (menor/aprendiz sem turno adequado) fica de folga e não entra na busca
+    const noShift = candidates.filter(e => !allowedShifts(ctx, e).length);
+    noShift.forEach(e => { for (let i = PAD; i < PAD + ctx.N; i++) rows[e.id][i] = 'F'; });
+    const mutable = candidates.filter(e => noShift.indexOf(e) < 0);
     const weeks = ctx.weeks;
+    if (!mutable.length) return { rows: rows, cost: 0 };
 
     // preenche semanas ainda sem escala (ou tudo, na geração do zero)
     ctx.employees.forEach(function (e, k) {
