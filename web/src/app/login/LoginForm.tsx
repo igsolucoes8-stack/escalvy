@@ -53,6 +53,12 @@ export default function LoginForm({ next, erro }: { next: string; erro?: string 
         <button className="btn primary lg block" type="submit" disabled={pending}>
           {pending ? 'Aguarde…' : mode === 'entrar' ? 'Entrar' : 'Criar minha conta'}
         </button>
+        {mode === 'criar' && (
+          <p style={{ fontSize: 13, color: 'var(--mut)', textAlign: 'center', margin: 0 }}>
+            Ao criar a conta você aceita os <a href="/termos" target="_blank" rel="noopener">Termos de uso</a> e a{' '}
+            <a href="/privacidade" target="_blank" rel="noopener">Política de privacidade</a>.
+          </p>
+        )}
       </form>
     </div>
   );

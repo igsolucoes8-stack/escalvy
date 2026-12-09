@@ -32,8 +32,14 @@ export async function inviteUser(_prev: InviteState, fd: FormData): Promise<Invi
   const link = `${origin}/convite/${data.token}`;
   const sent = await sendInviteEmail({ to: email, orgName: ctx.orgName, inviterName: ctx.fullName, link });
   revalidatePath('/app/usuarios');
+  let aviso = '';
+  if (role === 'employee') {
+    // "Minha escala" só aparece se o e-mail do convite for o mesmo do cadastro do funcionário
+    const { data: match } = await supabase.from('employees').select('id').eq('organization_id', ctx.orgId).ilike('email', email).limit(1);
+    if (!match?.length) aviso = ' Atenção: nenhum funcionário tem esse e-mail no cadastro. Coloque o e-mail na ficha da pessoa em Equipe, senão ela não verá a própria escala.';
+  }
   return {
-    ok: sent ? `Convite enviado por e-mail para ${email}. O link também está aqui, se precisar.` : `Convite criado para ${email}. Mande o link abaixo para a pessoa.`,
+    ok: (sent ? `Convite enviado por e-mail para ${email}. O link também está aqui, se precisar.` : `Convite criado para ${email}. Mande o link abaixo para a pessoa.`) + aviso,
     link,
   };
 }
