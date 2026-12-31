@@ -6,7 +6,7 @@
 //  3) salário, usuários e auditoria só existem como ferramenta para quem tem o papel;
 //  4) senhas e tokens de convite nunca são consultados.
 import Engine from '@/engine/engine';
-import type { Ctx } from '@/lib/context';
+import { ROLE_LABEL, type Ctx, type Role } from '@/lib/context';
 import { buildAssistantContext } from '@/lib/assistant-context';
 import { rulesFromParams, ISO_RE, UUID_RE, DOW_SHORT } from '@/lib/mapping';
 import { loadBoard } from '@/lib/schedule-data';
@@ -57,6 +57,7 @@ export function toolsFor(ctx: Ctx): AiTool[] {
   return list;
 }
 
+const roleName = (r: string) => ROLE_LABEL[r as Role] ?? r;
 const br = (d: string) => (d ? E.fmtBR(d.slice(0, 10)) : '—');
 const money = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const todayBR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -98,7 +99,7 @@ export function makeToolRunner(ctx: Ctx, supabase: any) {
       return [
         `Empresa: ${o?.name ?? ctx.orgName}; ramo: ${o?.activity ?? ctx.activity}; CNPJ: ${o?.cnpj ?? 'não informado'}`,
         `Unidades: ${rows(units).map((u) => `${u.name}${u.city ? ` (${u.city}/${u.state ?? ''})` : ''}`).join('; ') || 'nenhuma'}`,
-        `Quem pergunta: ${ctx.fullName} (papel: ${ctx.role})`,
+        `Quem pergunta: ${ctx.fullName} (papel: ${roleName(ctx.role)})`,
       ].join('\n');
     },
 
@@ -215,9 +216,9 @@ export function makeToolRunner(ctx: Ctx, supabase: any) {
       const by = new Map(profs.map((p) => [p.id, p]));
       return [
         'Usuários:',
-        ...m.map((x) => `- ${by.get(x.user_id)?.full_name ?? '?'} (${by.get(x.user_id)?.email ?? 'sem e-mail'}): ${x.role}`),
-        'Convites pendentes:',
-        ...(rows(invites).map((i) => `- ${i.email}: ${i.role}, vale até ${br(i.expires_at)}`) || []),
+        ...m.map((x) => `- ${by.get(x.user_id)?.full_name ?? '?'} (${by.get(x.user_id)?.email ?? 'sem e-mail'}): ${roleName(x.role)}`),
+        'Convites ainda não aceitos:',
+        ...rows(invites).map((i) => `- ${i.email}: ${roleName(i.role)}, ${Date.parse(i.expires_at) < Date.now() ? 'EXPIRADO em' : 'vale até'} ${br(i.expires_at)}`),
       ].join('\n');
     },
 

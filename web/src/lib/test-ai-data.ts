@@ -51,6 +51,12 @@ const SECRETS = /Zelia|Segredo|Concorrente|Secret|99\.999|motivo secreto|Recife|
   assert(/R\$/.test((await owner('ver_remuneracao', {})).text));
   console.log('OK salário e usuários: só para quem tem o papel');
 
+  // papéis em português e convite vencido marcado pelo sistema (a IA não calcula)
+  const users = (await owner('listar_usuarios', {})).text;
+  assert(/novo@a\.com: Gerente, vale até/.test(users) && /velho@a\.com: [^,]+, EXPIRADO em/.test(users), users);
+  assert(!/: (owner|admin|manager|hr|employee)\b/.test(users), users);
+  console.log('OK usuários: papéis em português e convite vencido marcado');
+
   // id de funcionário de outra empresa não abre dados
   const alheio = await owner('ver_dados_pessoais', { funcionario_id: data.employees[6].id });
   assert(/não encontrado/.test(alheio.text), alheio.text);

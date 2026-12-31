@@ -59,7 +59,7 @@ export function fakeData() {
     employee_absences: [{ organization_id: ORG_A, employee_id: employees[2].id, day: '2026-12-21', reason: 'atestado' }, { organization_id: ORG_B, employee_id: employees[6].id, day: '2026-12-21', reason: 'motivo secreto' }],
     memberships: [{ organization_id: ORG_A, user_id: 'user-a', role: 'owner' }, { organization_id: ORG_B, user_id: 'user-b', role: 'owner' }],
     profiles: [{ id: 'user-a', full_name: 'Dona A', email: 'dona@a.com' }, { id: 'user-b', full_name: 'Dono Secreto B', email: 'dono@b.com' }],
-    invitations: [{ organization_id: ORG_A, email: 'novo@a.com', role: 'manager', token: 'TOKEN-SECRETO', expires_at: '2027-01-05T12:00:00Z', accepted_at: null }],
+    invitations: [{ organization_id: ORG_A, email: 'novo@a.com', role: 'manager', token: 'TOKEN-SECRETO', expires_at: '2099-01-05T12:00:00Z', accepted_at: null }, { organization_id: ORG_A, email: 'velho@a.com', role: 'employee', token: 'TOKEN-VELHO', expires_at: '2020-01-05T12:00:00Z', accepted_at: null }],
     audit_log: [{ organization_id: ORG_A, actor_id: 'user-a', action: 'UPDATE', table_name: 'employees', created_at: '2026-12-20T12:00:00Z', new_data: { salario: 5000 } }],
   } as Record<string, any[]>;
 }
