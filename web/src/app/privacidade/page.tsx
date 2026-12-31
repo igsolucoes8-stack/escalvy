@@ -16,6 +16,7 @@ export default function PrivacidadePage() {
         <li><b>Conta:</b> nome, e-mail e senha (a senha é guardada de forma protegida e nunca vemos o texto original).</li>
         <li><b>Equipe:</b> nome, função, turno preferido, folgas fixas, sexo, data de nascimento, jornada contratada, e opcionalmente e-mail, telefone e salário. Sexo e data de nascimento são usados só para aplicar regras de lei (por exemplo, proteção da mulher, menor de idade, aprendiz).</li>
         <li><b>Escalas:</b> turnos, folgas, horas e histórico de alterações.</li>
+        <li><b>Assistente:</b> quando você pede uma alteração à IA, guardamos o pedido, o que seria mudado (antes e depois) e se foi confirmado, para mostrar o histórico e permitir desfazer.</li>
       </ul>
 
       <h2>3. Para que usamos</h2>

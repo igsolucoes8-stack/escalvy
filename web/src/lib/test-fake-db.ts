@@ -65,35 +65,75 @@ export function fakeData() {
 }
 
 export function fakeSupabase(data: Record<string, any[]>) {
-  const log: { table: string; columns: string; filters: string[] }[] = [];
+  const log: { table: string; columns: string; filters: string[]; op: string }[] = [];
+  let seq = 0;
   const from = (table: string) => {
-    const entry = { table, columns: '', filters: [] as string[] };
+    const entry = { table, columns: '', filters: [] as string[], op: 'select' };
     log.push(entry);
-    let list = [...(data[table] ?? [])];
+    const store = () => (data[table] = data[table] ?? []);
+    const tests: ((r: any) => boolean)[] = [];
+    let payload: any = null;
+    let conflict: string[] = [];
+    let limit = Infinity;
+    let window: [number, number] | null = null;
     let single = false;
+    const where = (label: string, fn: (r: any) => boolean) => (label && entry.filters.push(label), tests.push(fn), q);
+    const run = () => {
+      const match = () => store().filter((r) => tests.every((t) => t(r)));
+      let out: any[];
+      if (entry.op === 'insert') {
+        out = (Array.isArray(payload) ? payload : [payload]).map((v) => {
+          const r = structuredClone(v);
+          if (table === 'rule_sets' && r.is_active === undefined) r.is_active = true; // padrão da coluna no banco
+          if (table === 'ai_changes') Object.assign(r, { id: `cccccccc-0000-4000-8000-${String(++seq).padStart(12, '0')}`, status: 'proposed', cells: [], created_at: new Date().toISOString(), ...r });
+          store().push(r);
+          return r;
+        });
+      } else if (entry.op === 'upsert') {
+        out = (Array.isArray(payload) ? payload : [payload]).map((v) => {
+          const old = store().find((r) => conflict.every((k) => r[k] === v[k]));
+          if (old) return Object.assign(old, structuredClone(v));
+          const r = structuredClone(v);
+          store().push(r);
+          return r;
+        });
+      } else if (entry.op === 'update') {
+        out = match();
+        out.forEach((r) => Object.assign(r, structuredClone(payload)));
+      } else if (entry.op === 'delete') {
+        out = match();
+        data[table] = store().filter((r) => !out.includes(r));
+      } else {
+        out = match();
+        out = out.slice(0, limit);
+        if (window) out = out.slice(window[0], window[1] + 1);
+      }
+      // como o Supabase: só devolve as colunas pedidas
+      const cols = entry.columns && entry.columns !== '*' ? entry.columns.split(',').map((c) => c.trim()) : null;
+      const view = out.map((r) => (cols ? Object.fromEntries(cols.map((c) => [c, structuredClone(r[c])])) : structuredClone(r)));
+      return { data: single ? (view[0] ?? null) : view, error: null };
+    };
     const q: any = {
-      select: (c: string) => ((entry.columns = c), q),
-      eq: (k: string, v: any) => (entry.filters.push(`eq:${k}=${v}`), (list = list.filter((r) => r[k] === v)), q),
-      is: (k: string, v: any) => (entry.filters.push(`is:${k}`), (list = list.filter((r) => (r[k] ?? null) === v)), q),
-      in: (k: string, v: any[]) => (entry.filters.push(`in:${k}=${v.join(',')}`), (list = list.filter((r) => v.includes(r[k]))), q),
-      gte: (k: string, v: any) => ((list = list.filter((r) => r[k] >= v)), q),
-      lte: (k: string, v: any) => ((list = list.filter((r) => r[k] <= v)), q),
+      select: (c?: string) => ((entry.columns = c ?? '*'), q),
+      insert: (v: any) => ((entry.op = 'insert'), (payload = v), q),
+      update: (v: any) => ((entry.op = 'update'), (payload = v), q),
+      upsert: (v: any, o?: { onConflict?: string }) => ((entry.op = 'upsert'), (payload = v), (conflict = (o?.onConflict ?? 'id').split(',')), q),
+      delete: () => ((entry.op = 'delete'), q),
+      eq: (k: string, v: any) => where(`eq:${k}=${v}`, (r) => r[k] === v),
+      is: (k: string, v: any) => where(`is:${k}`, (r) => (r[k] ?? null) === v),
+      in: (k: string, v: any[]) => where(`in:${k}=${v.join(',')}`, (r) => v.includes(r[k])),
+      gte: (k: string, v: any) => where('', (r) => r[k] >= v),
+      lte: (k: string, v: any) => where('', (r) => r[k] <= v),
       or: (expr: string) => {
-        entry.filters.push(`or:${expr}`);
         const org = /organization_id\.eq\.([^,]+)/.exec(expr)?.[1];
-        list = list.filter((r) => r.organization_id === null || r.organization_id === org);
-        return q;
+        return where(`or:${expr}`, (r) => r.organization_id === null || r.organization_id === org);
       },
       order: () => q,
-      limit: (n: number) => ((list = list.slice(0, n)), q),
-      range: (a: number, b: number) => ((list = list.slice(a, b + 1)), q),
+      limit: (n: number) => ((limit = n), q),
+      range: (a: number, b: number) => ((window = [a, b]), q),
+      single: () => ((single = true), q),
       maybeSingle: () => ((single = true), q),
-      then: (ok: any, fail: any) => {
-        // como o Supabase: só devolve as colunas pedidas
-        const cols = entry.columns && entry.columns !== '*' ? entry.columns.split(',').map((c) => c.trim()) : null;
-        const out = list.map((r) => (cols ? Object.fromEntries(cols.map((c) => [c, r[c]])) : { ...r }));
-        return Promise.resolve({ data: single ? (out[0] ?? null) : out, error: null }).then(ok, fail);
-      },
+      then: (ok: any, fail: any) => Promise.resolve().then(run).then(ok, fail),
     };
     return q;
   };

@@ -9,6 +9,7 @@ import { ISO_RE, UUID_RE } from '@/lib/mapping';
 import NL from '@/engine/nl';
 import { assist } from '@/lib/ai';
 import { makeToolRunner, toolsFor } from '@/lib/ai-data';
+import { createProposer, describeChanges, patchesFor, type Patches } from '@/lib/ai-changes';
 
 export interface AssignmentRow {
   employee_id: string;
@@ -148,24 +149,19 @@ export interface AskSnapshot {
   contexto: string; // escala atual em texto, montada no navegador (só leitura para o assistente)
 }
 
+export interface Proposal {
+  id: string;
+  lines: string[]; // mudanças de cadastro e regras, escritas pelo código
+  edits: { id: string; date: string; code: string }[]; // ajustes na escala aberta (o motor confere no navegador)
+  patches: Patches; // o que muda para o motor, para a prévia
+}
+
 export type AskResult =
-  | {
-      ok: true;
-      via: 'claude' | 'local';
-      answer: string;
-      said: string[];
-      unknown: string[];
-      notes: string[];
-      updates: { id: string; folgaFixa: number[]; turno: string }[];
-      absences: { id: string; dates: string[] }[]; // lista completa de ausências das pessoas afetadas
-      edits: { id: string; date: string; code: string }[];
-      consulted: string[];
-    }
+  | { ok: true; via: 'claude' | 'local'; answer: string; unknown: string[]; notes: string[]; proposal: Proposal | null; consulted: string[] }
   | { ok: false; error: string };
 
-// Assistente: responde perguntas sobre a escala e entende pedidos de alteração.
-// Grava preferências (cadastro) e ausências por data (banco). Os ajustes pontuais voltam para o navegador,
-// que reajusta a escala com o motor de regras: nada que quebre a lei é aplicado.
+// Assistente: responde perguntas e PROPÕE alterações. Nada é gravado aqui além do registro da proposta:
+// quem grava é confirmAssistant, depois do clique do usuário.
 export async function askAssistant(text: string, snap: AskSnapshot): Promise<AskResult> {
   const ctx = await getContext();
   if (!ctx.canEditTeam) return { ok: false, error: 'O assistente é para quem administra a equipe.' };
@@ -175,90 +171,75 @@ export async function askAssistant(text: string, snap: AskSnapshot): Promise<Ask
   if (!snap || !ISO_RE.test(snap.start) || !Number.isInteger(snap.weeks) || snap.weeks < 1 || snap.weeks > 8 || typeof snap.contexto !== 'string' || snap.contexto.length > 70_000) {
     return { ok: false, error: 'Não foi possível ler a escala aberta. Recarregue a página.' };
   }
-  const canEdit = ctx.canEditSchedule && ctx.canEditTeam && !!snap.editable;
+  const canEditCells = ctx.canEditSchedule && !!snap.editable;
 
   const supabase = await createClient();
   const lo = Engine.addDays(snap.start, -400);
   const hi = Engine.addDays(snap.start, snap.weeks * 7 + 400);
   const [empsR, shiftsR, absR] = await Promise.all([
     supabase.from('employees').select('id, name, fixed_days_off, preferred_shift_id').eq('organization_id', ctx.orgId).eq('active', true),
-    supabase.from('shift_templates').select('id, name, start_time, end_time').eq('organization_id', ctx.orgId),
+    supabase.from('shift_templates').select('id, name, start_time, end_time, break_minutes, min_people').eq('organization_id', ctx.orgId),
     supabase.from('employee_absences').select('employee_id, day').eq('organization_id', ctx.orgId).gte('day', lo).lte('day', hi).order('day'),
   ]);
   const emps = (empsR.data ?? []) as { id: string; name: string; fixed_days_off: number[] | null; preferred_shift_id: string | null }[];
-  const shifts = (shiftsR.data ?? []) as { id: string; name: string; start_time: string; end_time: string }[];
+  const shifts = (shiftsR.data ?? []) as { id: string; name: string; start_time: string; end_time: string; break_minutes: number; min_people: number }[];
   if (emps.length === 0) return { ok: false, error: 'Cadastre a equipe primeiro.' };
 
   const absBy = new Map<string, string[]>();
   for (const a of (absR.data ?? []) as { employee_id: string; day: string }[]) absBy.set(a.employee_id, [...(absBy.get(a.employee_id) ?? []), a.day]);
 
-  const r = await assist({
-    text: t,
-    today: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }),
-    periodStart: snap.start,
-    weeks: snap.weeks,
-    canEdit,
-    emps: emps.map((e) => ({ id: e.id, name: e.name, folgaFixa: e.fixed_days_off ?? [], turno: e.preferred_shift_id ?? '' })),
-    shifts: shifts.map((s) => ({ id: s.id, name: s.name, time: `${String(s.start_time).slice(0, 5)} às ${String(s.end_time).slice(0, 5)}` })),
-    absences: [...absBy.entries()].map(([id, dates]) => ({ id, dates })),
-    contexto: snap.contexto,
-  }, { defs: toolsFor(ctx), run: makeToolRunner(ctx, supabase) });
+  const reader = makeToolRunner(ctx, supabase);
+  const proposer = createProposer(ctx, supabase);
+  const r = await assist(
+    {
+      text: t,
+      today: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }),
+      periodStart: snap.start,
+      weeks: snap.weeks,
+      canEdit: canEditCells,
+      emps: emps.map((e) => ({ id: e.id, name: e.name, folgaFixa: e.fixed_days_off ?? [], turno: e.preferred_shift_id ?? '' })),
+      shifts: shifts.map((s) => ({ id: s.id, name: s.name, time: `${String(s.start_time).slice(0, 5)} às ${String(s.end_time).slice(0, 5)}` })),
+      absences: [...absBy.entries()].map(([id, dates]) => ({ id, dates })),
+      contexto: snap.contexto,
+    },
+    { defs: [...toolsFor(ctx), ...proposer.defs], run: (name, input) => (proposer.has(name) ? proposer.run(name, input) : reader(name, input)) },
+  );
+  // se a IA falhou no meio, propostas pela metade são descartadas
+  if (r.via === 'local') proposer.changes.length = 0;
 
   const nameOf = (id: string) => emps.find((x) => x.id === id)?.name ?? '';
   const shiftName = (id: string) => (id === 'F' ? 'folga' : shifts.find((s) => s.id === id)?.name ?? '');
   const notes: string[] = [];
-  const said: string[] = [];
-  const updates: { id: string; folgaFixa: number[]; turno: string }[] = [];
-  const absences: { id: string; dates: string[] }[] = [];
-  let edits: { id: string; date: string; code: string }[] = [];
 
-  const wantsChange = r.prefs.length + r.absences.length + r.edits.length > 0;
-  if (wantsChange && !canEdit) {
-    notes.push('Esta escala não pode ser alterada agora (publicada ou sem permissão). Reabra como rascunho para pedir mudanças.');
-  } else if (wantsChange) {
-    // 1) preferências fixas
-    const byEmp = new Map<string, typeof r.prefs>();
-    for (const a of r.prefs) byEmp.set(a.id, [...(byEmp.get(a.id) ?? []), a]);
-    for (const [id, acts] of byEmp) {
-      const e = emps.find((x) => x.id === id)!;
-      const next = NL.applyToEmployee({ folgaFixa: e.fixed_days_off ?? [], turno: e.preferred_shift_id ?? '' }, acts);
-      const { error } = await supabase.from('employees').update({ fixed_days_off: next.folgaFixa, preferred_shift_id: next.turno || null }).eq('id', id).eq('organization_id', ctx.orgId);
-      if (error) return { ok: false, error: 'Não foi possível salvar a preferência. Tente de novo.' };
-      updates.push({ id, ...next });
-    }
-    for (const a of r.prefs) said.push(NL.describe(a, nameOf(a.id), shifts));
+  // preferências fixas e ausências da resposta entram na mesma proposta
+  const byEmp = new Map<string, typeof r.prefs>();
+  for (const a of r.prefs) byEmp.set(a.id, [...(byEmp.get(a.id) ?? []), a]);
+  for (const [id, acts] of byEmp) {
+    const e = emps.find((x) => x.id === id)!;
+    const next = NL.applyToEmployee({ folgaFixa: e.fixed_days_off ?? [], turno: e.preferred_shift_id ?? '' }, acts);
+    const out = await proposer.run('propor_funcionario', { funcionario_id: id, folga_fixa: next.folgaFixa, turno_fixo_id: next.turno || null });
+    if (out.isError) notes.push(`${nameOf(id)}: ${out.text.replace(/^ERRO: /, '')}`);
+  }
+  for (const a of r.absences) for (const day of a.dates) await proposer.absence(a.id, nameOf(a.id), day, a.op, a.reason);
 
-    // 2) ausências por data
-    const touched = new Set<string>();
-    for (const a of r.absences) {
-      if (a.op === 'add') {
-        const { error } = await supabase.from('employee_absences').upsert(
-          a.dates.map((day) => ({ organization_id: ctx.orgId, employee_id: a.id, day, reason: a.reason, created_by: ctx.userId })),
-          { onConflict: 'employee_id,day' },
-        );
-        if (error) return { ok: false, error: 'Não foi possível salvar a ausência. Tente de novo.' };
-        said.push(`${nameOf(a.id)} não trabalha em ${a.dates.map((d) => Engine.fmtDM(d)).join(', ')}${a.reason ? ` (${a.reason})` : ''}`);
-      } else {
-        const { error } = await supabase.from('employee_absences').delete().eq('organization_id', ctx.orgId).eq('employee_id', a.id).in('day', a.dates);
-        if (error) return { ok: false, error: 'Não foi possível remover a ausência. Tente de novo.' };
-        said.push(`${nameOf(a.id)} volta a poder trabalhar em ${a.dates.map((d) => Engine.fmtDM(d)).join(', ')}`);
-      }
-      touched.add(a.id);
-    }
-    if (touched.size) {
-      const { data } = await supabase.from('employee_absences').select('employee_id, day').eq('organization_id', ctx.orgId).in('employee_id', [...touched]).gte('day', lo).lte('day', hi).order('day');
-      const m = new Map<string, string[]>([...touched].map((id) => [id, []]));
-      for (const x of (data ?? []) as { employee_id: string; day: string }[]) m.get(x.employee_id)!.push(x.day);
-      for (const [id, dates] of m) absences.push({ id, dates });
-    }
+  const edits = canEditCells ? r.edits : [];
+  if (r.edits.length && !canEditCells) notes.push('A escala aberta não pode ser alterada agora (publicada ou sem permissão). Reabra como rascunho.');
 
-    // 3) ajustes pontuais: o navegador aplica com o motor de regras
-    edits = r.edits;
-    for (const j of edits) said.push(`${nameOf(j.id)}: ${shiftName(j.code)} em ${Engine.fmtDM(j.date)}`);
-    revalidatePath('/app/equipe');
+  let proposal: Proposal | null = null;
+  if (proposer.changes.length || edits.length) {
+    const lines = describeChanges(proposer.changes, shifts);
+    const editLines = edits.map((j) => `${nameOf(j.id)}: ${shiftName(j.code)} em ${Engine.fmtDM(j.date)}`);
+    const { data, error } = await supabase
+      .from('ai_changes')
+      .insert({ organization_id: ctx.orgId, actor_id: ctx.userId, request: t, summary: [...lines, ...editLines], changes: proposer.changes, period_start: snap.start })
+      .select('id')
+      .single();
+    if (error || !data) return { ok: false, error: 'Não foi possível preparar a alteração. Tente de novo.' };
+    proposal = { id: data.id as string, lines, edits, patches: patchesFor(proposer.changes, shifts) };
   }
 
-  const hasOther = said.length > 0 || r.answer || r.unknown.length;
-  if (!hasOther && !notes.length) return { ok: false, error: 'Não entendi. Tente “Ana folga sábado”, “Bruno de férias de 10 a 14”, “troca Ana e Diego na sexta” ou pergunte “quem trabalha no domingo?”.' };
-  return { ok: true, via: r.via, answer: r.answer, said, unknown: r.unknown, notes, updates, absences, edits, consulted: r.consulted };
+  if (!proposal && !r.answer && !r.unknown.length && !notes.length) {
+    return { ok: false, error: 'Não entendi. Tente “Ana folga sábado”, “Bruno de férias de 10 a 14”, “troca Ana e Diego na sexta” ou pergunte “quem trabalha no domingo?”.' };
+  }
+  return { ok: true, via: r.via, answer: r.answer, unknown: r.unknown, notes, proposal, consulted: r.consulted };
 }
