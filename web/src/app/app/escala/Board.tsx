@@ -16,6 +16,21 @@ const PAL = [
   ['#fce7f3', '#9d174d'],
   ['#cffafe', '#155e75'],
 ];
+// o que o assistente consultou para responder (mostrado abaixo da resposta)
+const SOURCE_LABEL: Record<string, string> = {
+  ver_empresa: 'empresa',
+  listar_funcionarios: 'equipe',
+  ver_dados_pessoais: 'dados pessoais',
+  ver_remuneracao: 'salários',
+  listar_turnos: 'turnos',
+  ver_regras: 'regras',
+  listar_escalas: 'lista de escalas',
+  ver_escala: 'outra escala',
+  ver_horas_e_custo: 'horas e custo',
+  listar_ausencias: 'ausências',
+  listar_usuarios: 'usuários',
+  ver_auditoria: 'histórico',
+};
 const STATUS_LABEL: Record<string, string> = { draft: 'Rascunho', pending_approval: 'Em aprovação', published: 'Publicada', archived: 'Arquivada' };
 
 const letter = (s: { name: string }) => (s.name || '?').trim().charAt(0).toUpperCase();
@@ -126,7 +141,7 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
   const [askText, setAskText] = useState('');
   // Preferências mudadas por pedido em texto: valem na hora, sem recarregar a página.
   const [empOverrides, setEmpOverrides] = useState<Record<string, { folgaFixa?: number[]; turno?: string; indisponivel?: string[] }>>({});
-  const [askReply, setAskReply] = useState<{ q: string; answer: string; lines: string[]; warns: string[] } | null>(null);
+  const [askReply, setAskReply] = useState<{ q: string; answer: string; lines: string[]; warns: string[]; sources: string } | null>(null);
   const employees = useMemo(() => employeesProp.map((e) => (empOverrides[e.id] ? { ...e, ...empOverrides[e.id] } : e)), [employeesProp, empOverrides]);
   const hovered = useRef<{ emp: string; date: string } | null>(null);
   const version = useRef(0);
@@ -311,7 +326,8 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
     const lines = [...res.said];
     const warns = [...res.notes];
     if (res.unknown.length) warns.push(`Não entendi: “${res.unknown.join('”, “')}”.`);
-    const reply = () => setAskReply({ q: text, answer: res.answer, lines, warns });
+    const sources = [...new Set(res.consulted.map((c) => SOURCE_LABEL[c] ?? c))].join(', ');
+    const reply = () => setAskReply({ q: text, answer: res.answer, lines, warns, sources });
     if (!res.updates.length && !res.absences.length && !res.edits.length) return reply();
 
     // preferências e ausências valem já; depois a escala é reajustada pelo motor de regras
@@ -771,12 +787,13 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
             <div className="grab" />
             <h3>Pergunte ou peça uma mudança</h3>
             <p className="hint" style={{ marginBottom: 12 }}>
-              A IA responde sobre a escala e faz os ajustes pedidos. Ela só aplica o que respeita as regras.
+              A IA consulta a equipe, as escalas e as regras que o seu acesso permite, e faz ajustes na escala sem quebrar regra. Cadastros ela só lê.
             </p>
             {askReply && (
               <div className="ask-reply" aria-live="polite">
                 <div className="q">{askReply.q}</div>
                 {askReply.answer && <p className="a">{askReply.answer}</p>}
+                {askReply.sources && <div className="q">Consultei: {askReply.sources}</div>}
                 {askReply.lines.length > 0 && (
                   <ul className="ok">
                     {askReply.lines.map((l, i) => (
@@ -795,7 +812,7 @@ export default function Board({ start, today, weeks, employees: employeesProp, s
             )}
             <textarea className="input" autoFocus rows={3} maxLength={600} value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ex.: Bruno de férias de 10 a 14 · A Ana folga todo sábado · Quem trabalha no domingo?" aria-label="Pedido ou pergunta" />
             <div className="examples">
-              {['Ana folga sábado', 'Bruno de férias de 10 a 14', 'Quem trabalha no domingo?', 'Troca Ana e Diego na sexta', 'Tem alguém fora da regra?'].map((ex) => (
+              {['Ana folga sábado', 'Bruno de férias de 10 a 14', 'Quem trabalha no domingo?', 'Troca Ana e Diego na sexta', 'Tem alguém fora da regra?', 'Quem tem mais horas extras?'].map((ex) => (
                 <button key={ex} type="button" onClick={() => setAskText(ex)}>
                   {ex}
                 </button>

@@ -8,6 +8,7 @@ import { loadBoard } from '@/lib/schedule-data';
 import { ISO_RE, UUID_RE } from '@/lib/mapping';
 import NL from '@/engine/nl';
 import { assist } from '@/lib/ai';
+import { makeToolRunner, toolsFor } from '@/lib/ai-data';
 
 export interface AssignmentRow {
   employee_id: string;
@@ -158,6 +159,7 @@ export type AskResult =
       updates: { id: string; folgaFixa: number[]; turno: string }[];
       absences: { id: string; dates: string[] }[]; // lista completa de ausências das pessoas afetadas
       edits: { id: string; date: string; code: string }[];
+      consulted: string[];
     }
   | { ok: false; error: string };
 
@@ -166,6 +168,7 @@ export type AskResult =
 // que reajusta a escala com o motor de regras: nada que quebre a lei é aplicado.
 export async function askAssistant(text: string, snap: AskSnapshot): Promise<AskResult> {
   const ctx = await getContext();
+  if (!ctx.canEditTeam) return { ok: false, error: 'O assistente é para quem administra a equipe.' };
   const t = String(text ?? '').trim();
   if (t.length < 3) return { ok: false, error: 'Escreva o pedido ou a pergunta, por exemplo: “Ana folga sábado” ou “quem trabalha no domingo?”.' };
   if (t.length > 600) return { ok: false, error: 'Texto muito longo. Use até 600 caracteres.' };
@@ -191,7 +194,7 @@ export async function askAssistant(text: string, snap: AskSnapshot): Promise<Ask
 
   const r = await assist({
     text: t,
-    today: new Date().toISOString().slice(0, 10),
+    today: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }),
     periodStart: snap.start,
     weeks: snap.weeks,
     canEdit,
@@ -199,7 +202,7 @@ export async function askAssistant(text: string, snap: AskSnapshot): Promise<Ask
     shifts: shifts.map((s) => ({ id: s.id, name: s.name, time: `${String(s.start_time).slice(0, 5)} às ${String(s.end_time).slice(0, 5)}` })),
     absences: [...absBy.entries()].map(([id, dates]) => ({ id, dates })),
     contexto: snap.contexto,
-  });
+  }, { defs: toolsFor(ctx), run: makeToolRunner(ctx, supabase) });
 
   const nameOf = (id: string) => emps.find((x) => x.id === id)?.name ?? '';
   const shiftName = (id: string) => (id === 'F' ? 'folga' : shifts.find((s) => s.id === id)?.name ?? '');
@@ -257,5 +260,5 @@ export async function askAssistant(text: string, snap: AskSnapshot): Promise<Ask
 
   const hasOther = said.length > 0 || r.answer || r.unknown.length;
   if (!hasOther && !notes.length) return { ok: false, error: 'Não entendi. Tente “Ana folga sábado”, “Bruno de férias de 10 a 14”, “troca Ana e Diego na sexta” ou pergunte “quem trabalha no domingo?”.' };
-  return { ok: true, via: r.via, answer: r.answer, said, unknown: r.unknown, notes, updates, absences, edits };
+  return { ok: true, via: r.via, answer: r.answer, said, unknown: r.unknown, notes, updates, absences, edits, consulted: r.consulted };
 }

@@ -6,6 +6,9 @@ import { loadBoard } from '@/lib/schedule-data';
 import { ISO_RE } from '@/lib/mapping';
 import Board from './Board';
 
+// o assistente pode fazer várias consultas antes de responder
+export const maxDuration = 120;
+
 function todayBR(): string {
   // "en-CA" formata como AAAA-MM-DD; o fuso evita virar o dia errado perto da meia-noite.
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });

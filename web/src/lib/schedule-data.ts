@@ -19,8 +19,8 @@ export interface BoardData {
 
 // Lê, de uma vez, tudo que o quadro de escala precisa para o período que começa em "start".
 // Usa a sessão do usuário: o RLS do banco decide o que cada papel enxerga.
-export async function loadBoard(ctx: Ctx, start: string): Promise<BoardData> {
-  const supabase = await createClient();
+export async function loadBoard(ctx: Ctx, start: string, client?: any): Promise<BoardData> {
+  const supabase = client ?? (await createClient());
 
   const [shiftsR, empsR, ruleR, unitsR, compR, absR] = await Promise.all([
     supabase.from('shift_templates').select('*').eq('organization_id', ctx.orgId).order('sort_order').order('name'),
