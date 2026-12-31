@@ -5,7 +5,7 @@ export const metadata: Metadata = { title: 'Privacidade · Escalvy' };
 
 export default function PrivacidadePage() {
   return (
-    <LegalPage title="Política de privacidade" updated="9 de dezembro de 2026">
+    <LegalPage title="Política de privacidade" updated="31 de dezembro de 2026">
       <p>Esta política explica quais dados o Escalvy trata e por quê, conforme a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).</p>
 
       <h2>1. Quem faz o quê</h2>
